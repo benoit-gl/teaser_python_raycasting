@@ -43,6 +43,14 @@ try:
 except ImportError:
     o3d_gui = None
 
+# Check if the modern rendering module is available
+try:
+    _rendering_module = o3d.visualization.rendering
+    _HAS_RENDERING = True
+except AttributeError:
+    _rendering_module = None
+    _HAS_RENDERING = False
+
 
 # ============================================================================
 # Data Classes
@@ -58,12 +66,18 @@ class SceneObject:
     visible: bool = True
 
 
+# Default render settings values
+_DEFAULT_BACKGROUND_COLOR = [0.08, 0.08, 0.12]
+_DEFAULT_POINT_SIZE = 8.0
+_DEFAULT_LINE_WIDTH = 3.0
+
+
 @dataclass
 class RenderSettings:
     """Rendering configuration"""
-    background_color: List[float] = field(default_factory=lambda: [0.08, 0.08, 0.12])
-    point_size: float = 8.0
-    line_width: float = 3.0
+    background_color: List[float] = field(default_factory=lambda: _DEFAULT_BACKGROUND_COLOR.copy())
+    point_size: float = _DEFAULT_POINT_SIZE
+    line_width: float = _DEFAULT_LINE_WIDTH
     
     @classmethod
     def from_json(cls, path: str) -> 'RenderSettings':
@@ -72,9 +86,9 @@ class RenderSettings:
             with open(path, "r", encoding="utf-8") as f:
                 data = json.load(f)
             return cls(
-                background_color=data.get("background_color", cls.background_color),
-                point_size=data.get("point_size", 8.0),
-                line_width=data.get("line_width", 3.0),
+                background_color=data.get("background_color", _DEFAULT_BACKGROUND_COLOR),
+                point_size=data.get("point_size", _DEFAULT_POINT_SIZE),
+                line_width=data.get("line_width", _DEFAULT_LINE_WIDTH),
             )
         except (FileNotFoundError, json.JSONDecodeError):
             return cls()
@@ -272,12 +286,15 @@ class Viewer:
         """Check if modern Filament visualizer is available"""
         return (
             o3d_gui is not None
+            and _HAS_RENDERING
             and getattr(o3d.visualization, "O3DVisualizer", None) is not None
         )
     
-    def _material_for_geometry(self, geometry) -> o3d.visualization.rendering.MaterialRecord:
+    def _material_for_geometry(self, geometry):
         """Create appropriate material for geometry type"""
-        material = o3d.visualization.rendering.MaterialRecord()
+        if not _HAS_RENDERING:
+            return None
+        material = _rendering_module.MaterialRecord()
         
         if isinstance(geometry, o3d.geometry.PointCloud):
             material.shader = "defaultUnlit"
