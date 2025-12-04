@@ -78,6 +78,95 @@ class DualViewer:
         """Get the name of the current preview color."""
         return self._color_names[self._spawn_counter % len(self._color_names)]
     
+    def _compute_alignment_transform(
+        self,
+        points: np.ndarray,
+        camera_direction: np.ndarray
+    ) -> tuple:
+        """
+        Compute transformation to center point cloud and align camera direction with Z axis.
+        
+        This transforms the snapshot data so that:
+        1. The centroid of the point cloud is at the origin
+        2. The camera look direction is aligned with the +Z axis
+        
+        This makes patches roughly centered at the XY plane origin.
+        
+        Args:
+            points: Nx3 array of point coordinates
+            camera_direction: The camera's look direction vector (unnormalized ok)
+            
+        Returns:
+            Tuple of (rotation_matrix, centroid) for applying to points and normals
+        """
+        # 1. Compute centroid for translation
+        centroid = np.mean(points, axis=0)
+        
+        # 2. Compute rotation to align camera direction with Z axis
+        cam_dir = camera_direction / np.linalg.norm(camera_direction)
+        z_axis = np.array([0.0, 0.0, 1.0])
+        
+        # Compute rotation axis (cross product) and angle
+        rotation_axis = np.cross(cam_dir, z_axis)
+        axis_norm = np.linalg.norm(rotation_axis)
+        
+        if axis_norm < 1e-6:
+            # Vectors are already aligned (or opposite)
+            if np.dot(cam_dir, z_axis) > 0:
+                # Already aligned with Z
+                R = np.eye(3)
+            else:
+                # Opposite direction, rotate 180 degrees around X axis
+                R = np.array([
+                    [1, 0, 0],
+                    [0, -1, 0],
+                    [0, 0, -1]
+                ], dtype=np.float64)
+        else:
+            rotation_axis = rotation_axis / axis_norm
+            cos_angle = np.dot(cam_dir, z_axis)
+            sin_angle = axis_norm
+            
+            # Rodrigues' rotation formula: R = I + sin(θ)*K + (1-cos(θ))*K²
+            # where K is the skew-symmetric matrix of the rotation axis
+            K = np.array([
+                [0, -rotation_axis[2], rotation_axis[1]],
+                [rotation_axis[2], 0, -rotation_axis[0]],
+                [-rotation_axis[1], rotation_axis[0], 0]
+            ])
+            
+            R = np.eye(3) + sin_angle * K + (1 - cos_angle) * (K @ K)
+        
+        return R, centroid
+    
+    def _apply_alignment_transform(
+        self,
+        points: np.ndarray,
+        normals: np.ndarray,
+        R: np.ndarray,
+        centroid: np.ndarray
+    ) -> tuple:
+        """
+        Apply alignment transformation to points and normals.
+        
+        Args:
+            points: Nx3 array of point coordinates
+            normals: Nx3 array of normal vectors
+            R: 3x3 rotation matrix
+            centroid: 3D centroid to subtract before rotation
+            
+        Returns:
+            Tuple of (transformed_points, transformed_normals)
+        """
+        # Center then rotate points
+        centered_points = points - centroid
+        transformed_points = centered_points @ R.T
+        
+        # Normals are direction vectors: only rotate, don't translate
+        transformed_normals = normals @ R.T
+        
+        return transformed_points, transformed_normals
+    
     def set_main_view(
         self,
         geometries: List[o3d.geometry.Geometry3D],
@@ -228,10 +317,19 @@ class DualViewer:
             print("[Spawn] No hits from raycasting")
             return
         
-        # Create point cloud
+        # Apply alignment transform: center at origin, align camera direction with Z axis
+        camera_direction = np.array(look_at) - np.array(position)
+        R, centroid = self._compute_alignment_transform(hit_points, camera_direction)
+        transformed_points, transformed_normals = self._apply_alignment_transform(
+            hit_points, hit_normals, R, centroid
+        )
+        
+        print(f"[Spawn] Applied alignment transform: centroid={centroid}, camera direction aligned to Z axis")
+        
+        # Create point cloud with transformed data
         highres_cloud = o3d.geometry.PointCloud()
-        highres_cloud.points = o3d.utility.Vector3dVector(hit_points)
-        highres_cloud.normals = o3d.utility.Vector3dVector(hit_normals)
+        highres_cloud.points = o3d.utility.Vector3dVector(transformed_points)
+        highres_cloud.normals = o3d.utility.Vector3dVector(transformed_normals)
         
         # Apply cycled color (same as current preview)
         color = self._get_current_preview_color()
