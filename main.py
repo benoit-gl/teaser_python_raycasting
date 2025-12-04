@@ -83,7 +83,8 @@ def main():
         geometries=all_geometries,
         toggles={
             'M': [teapot_mesh],
-            'C': camera_geoms
+            'C': camera_geoms,
+            'P': [point_cloud]
         },
         title="Teapot Ray Casting - Main View",
         camera_position=VIEWPORT_CAMERA_POSITION,

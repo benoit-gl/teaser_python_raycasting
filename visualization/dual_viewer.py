@@ -428,7 +428,7 @@ class DualViewer:
         if self._toggle_states:
             print("-" * 60)
             print("  Main View Controls:")
-            key_labels = {'C': 'camera', 'M': 'mesh'}
+            key_labels = {'C': 'camera', 'M': 'mesh', 'P': 'point cloud'}
             for key in sorted(self._toggle_states.keys()):
                 label = key_labels.get(key, key.lower())
                 print(f"    [{key}] Toggle {label} visibility")
