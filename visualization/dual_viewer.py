@@ -102,19 +102,18 @@ class DualViewer:
         up_hint: Optional[np.ndarray] = None
     ):
         """Set the main view's camera position and orientation."""
-        # Create a PinholeCamera for the viewport
-        viewport_camera = PinholeCamera(
-            position=position,
-            look_at=look_at,
-            resolution=(width, height),
-            fov_degrees=60,
-            up_hint=up_hint
-        )
+        position = np.asarray(position, dtype=np.float64)
+        look_at = np.asarray(look_at, dtype=np.float64)
+        up = np.asarray(up_hint if up_hint is not None else [0, 1, 0], dtype=np.float64)
         
-        # Apply to view control
+        # front = direction FROM target TO camera (opposite of look direction)
+        front = position - look_at
+        front = front / np.linalg.norm(front)
+        
         ctr = self._main_view.get_view_control()
-        view_params = viewport_camera.to_open3d_params(for_viewport=True)
-        ctr.convert_from_pinhole_camera_parameters(view_params, allow_arbitrary=True)
+        ctr.set_lookat(look_at)
+        ctr.set_front(front)
+        ctr.set_up(up)
     
     def _setup_toggle(self, key: str, geometries: List[o3d.geometry.Geometry3D]):
         """Register a keyboard toggle for a group of geometries."""
@@ -172,10 +171,14 @@ class DualViewer:
         for geom in geometries:
             self._camera_view.add_geometry(geom)
         
-        # Set camera parameters (viewport convention)
+        # Set camera using lookat/front/up (more reliable than extrinsic matrix)
+        # front = direction FROM target TO camera (opposite of look direction)
+        front = -camera.look_direction
+        
         ctr = self._camera_view.get_view_control()
-        view_params = scaled_camera.to_open3d_params(for_viewport=True)
-        ctr.convert_from_pinhole_camera_parameters(view_params, allow_arbitrary=True)
+        ctr.set_lookat(camera.look_at)
+        ctr.set_front(front)
+        ctr.set_up(camera.up)
         
         # Configure render options
         render_opt = self._camera_view.get_render_option()

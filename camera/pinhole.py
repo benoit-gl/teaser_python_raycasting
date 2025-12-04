@@ -68,7 +68,11 @@ class PinholeCamera:
         self._compute_basis()
         
     def _compute_basis(self):
-        """Compute orthonormal camera basis vectors."""
+        """Compute orthonormal camera basis vectors.
+        
+        Creates a right-handed coordinate system where right × up = forward.
+        This ensures det(R) = +1 for proper rotation matrices.
+        """
         # Look direction (from camera to target)
         self._look_dir = self._look_at - self._position
         self._look_dir = self._look_dir / np.linalg.norm(self._look_dir)
@@ -78,12 +82,14 @@ class PinholeCamera:
         if abs(np.dot(self._look_dir, up_hint)) > 0.9:
             up_hint = np.array([1, 0, 0])
         
-        # Right vector (X axis)
-        self._right = np.cross(self._look_dir, up_hint)
+        # Right vector (X axis): right = up_hint × forward
+        # This order ensures right-handedness: right × up = forward
+        self._right = np.cross(up_hint, self._look_dir)
         self._right = self._right / np.linalg.norm(self._right)
         
-        # Up vector (Y axis)
-        self._up = np.cross(self._right, self._look_dir)
+        # Up vector (Y axis): up = forward × right  
+        # This ensures orthogonality and right-handedness
+        self._up = np.cross(self._look_dir, self._right)
         self._up = self._up / np.linalg.norm(self._up)
     
     # =========================================================================
@@ -202,12 +208,22 @@ class PinholeCamera:
         
         Convention: Camera looks down -Z axis.
         
-        This is derived from extrinsic_for_raycasting by flipping the Z axis
-        (third column of the rotation matrix).
+        This uses the standard OpenGL look-at construction where the camera's
+        Z axis points backward (opposite of look direction).
         """
-        # Start with raycasting extrinsic and flip Z axis (third column)
-        extrinsic = self.extrinsic_for_raycasting.copy()
-        extrinsic[:3, 2] = -extrinsic[:3, 2]
+        # OpenGL convention: camera Z axis = -look_direction (backward)
+        backward = -self._look_dir
+        
+        # Build rotation matrix with camera axes as rows
+        # (rows of R transform world coords to camera coords)
+        R = np.vstack([self._right, self._up, backward])
+        
+        # Translation: camera position expressed in camera coordinates
+        t = -R @ self._position
+        
+        extrinsic = np.eye(4)
+        extrinsic[:3, :3] = R
+        extrinsic[:3, 3] = t
         return extrinsic
     
     # =========================================================================

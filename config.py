@@ -22,7 +22,7 @@ DEFAULT_NUM_RAYS = 5000
 DEFAULT_FOV_DEGREES = 60
 
 # Raycasting pinhole camera setup
-RAYCASTING_CAMERA_POSITION = [0.5, 0, 0]  # Location of pinhole camera
+RAYCASTING_CAMERA_POSITION = [0.5, -0.5, 0.1]  # Location of pinhole camera
 RAYCASTING_CAMERA_TARGET = [0.0, 0.0, 0.0]    # Looking at origin
 RAYCASTING_CAMERA_UP = [0.0, 1.0, 0.0]        # "Up" vector
 
