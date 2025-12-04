@@ -14,7 +14,7 @@ import os
 import numpy as np
 import open3d as o3d
 
-from viewer import Viewer
+# Note: viewer.py's Viewer class not used - using dual Visualizer windows directly
 from geometry_data import load_teapot
 
 # ============================================================================
@@ -518,10 +518,6 @@ def main():
     print("\n[4/4] Preparing visualization...")
     print(f"  Point cloud points: {len(point_cloud.points)}")
     
-    # Get render options path
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    render_option_path = os.path.join(script_dir, "render_option.json")
-    
     # Create camera view window (shows what the raycasting camera sees)
     print("\n  Creating camera view window...")
     camera_view_geometries = [teapot_mesh, point_cloud]
@@ -532,42 +528,88 @@ def main():
         scale=8,  # Scale up from 71x71 to 568x568
     )
     
-    # Create main viewer and add geometries
-    viewer = Viewer(
-        title="Teapot Ray Casting - Point Cloud Viewer",
+    # Create main viewer window with keyboard callbacks
+    print("  Creating main view window...")
+    main_view = o3d.visualization.VisualizerWithKeyCallback()
+    main_view.create_window(
+        window_name="Teapot Ray Casting - Main View",
         width=1280,
         height=960,
-        render_option_path=render_option_path,
     )
     
-    # Add point cloud (always visible)
-    viewer.add("point_cloud", point_cloud, color=POINT_CLOUD_COLOR)
+    # Add geometries to main view
+    main_view.add_geometry(point_cloud)
+    main_view.add_geometry(teapot_mesh)
+    for geom in camera_geoms:
+        main_view.add_geometry(geom)
     
-    # Add mesh (toggleable with 'M')
-    viewer.add("teapot_mesh", teapot_mesh, color=MESH_COLOR, group="mesh")
+    # Configure main view render options
+    main_render_opt = main_view.get_render_option()
+    main_render_opt.background_color = np.array([0.08, 0.08, 0.12])
+    main_render_opt.point_size = 8.0
+    main_render_opt.line_width = 3.0
     
-    # Add camera geometries (toggleable with 'C')
-    viewer.add_many(camera_geoms, prefix="camera", group="cameras")
+    # Toggle state tracking
+    mesh_visible = True
+    cameras_visible = True
     
-    # Register toggle keys
-    viewer.add_toggle('M', "mesh")
-    viewer.add_toggle('C', "cameras")
+    # Register keyboard callbacks for toggles
+    def toggle_mesh(vis):
+        nonlocal mesh_visible
+        mesh_visible = not mesh_visible
+        if mesh_visible:
+            vis.add_geometry(teapot_mesh, reset_bounding_box=False)
+        else:
+            vis.remove_geometry(teapot_mesh, reset_bounding_box=False)
+        vis.update_renderer()
+        print(f"[Toggle] mesh: {'ON' if mesh_visible else 'OFF'}")
+        return False
+    
+    def toggle_cameras(vis):
+        nonlocal cameras_visible
+        cameras_visible = not cameras_visible
+        for geom in camera_geoms:
+            if cameras_visible:
+                vis.add_geometry(geom, reset_bounding_box=False)
+            else:
+                vis.remove_geometry(geom, reset_bounding_box=False)
+        vis.update_renderer()
+        print(f"[Toggle] cameras: {'ON' if cameras_visible else 'OFF'}")
+        return False
+    
+    main_view.register_key_callback(ord('M'), toggle_mesh)
+    main_view.register_key_callback(ord('C'), toggle_cameras)
     
     print("\n" + "=" * 60)
     print("  VISUALIZATION")
     print("=" * 60)
-    print("  Two windows will open:")
+    print("  Two windows are open:")
     print("    1. Camera View - what the raycasting camera sees")
     print("    2. Main View - external view of the scene")
-    print("  Close Camera View window first, then Main View")
+    print("-" * 60)
+    print("  Main View Controls:")
+    print("    [M] Toggle mesh visibility")
+    print("    [C] Toggle camera visibility")
+    print("-" * 60)
+    print("  Close either window to exit")
     print("=" * 60)
     
-    # Show camera view first (blocking)
-    camera_view.run()
-    camera_view.destroy_window()
+    # Run both windows simultaneously using poll_events loop
+    running = True
+    while running:
+        # Poll and update both visualizers
+        if not camera_view.poll_events():
+            running = False
+        camera_view.update_renderer()
+        
+        if not main_view.poll_events():
+            running = False
+        main_view.update_renderer()
     
-    # Then show main viewer
-    viewer.show()
+    # Clean up
+    camera_view.destroy_window()
+    main_view.destroy_window()
+    
     print("\nVisualization complete!")
 
 
