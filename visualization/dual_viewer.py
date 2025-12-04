@@ -48,7 +48,10 @@ class DualViewer:
         toggles: Optional[Dict[str, List[o3d.geometry.Geometry3D]]] = None,
         title: str = "Main View",
         width: int = MAIN_WINDOW_WIDTH,
-        height: int = MAIN_WINDOW_HEIGHT
+        height: int = MAIN_WINDOW_HEIGHT,
+        camera_position: Optional[np.ndarray] = None,
+        look_at: Optional[np.ndarray] = None,
+        up_hint: Optional[np.ndarray] = None
     ):
         """
         Configure the main view window.
@@ -60,6 +63,9 @@ class DualViewer:
             title: Window title
             width: Window width
             height: Window height
+            camera_position: Initial camera position
+            look_at: Point for camera to look at
+            up_hint: Camera up direction
         """
         self._main_view = o3d.visualization.VisualizerWithKeyCallback()
         self._main_view.create_window(
@@ -78,10 +84,37 @@ class DualViewer:
         render_opt.point_size = POINT_SIZE
         render_opt.line_width = LINE_WIDTH
         
+        # Set initial viewport camera position if specified
+        if camera_position is not None and look_at is not None:
+            self._set_viewport_camera(camera_position, look_at, width, height, up_hint)
+        
         # Set up toggles
         if toggles:
             for key, geom_list in toggles.items():
                 self._setup_toggle(key, geom_list)
+    
+    def _set_viewport_camera(
+        self,
+        position: np.ndarray,
+        look_at: np.ndarray,
+        width: int,
+        height: int,
+        up_hint: Optional[np.ndarray] = None
+    ):
+        """Set the main view's camera position and orientation."""
+        # Create a PinholeCamera for the viewport
+        viewport_camera = PinholeCamera(
+            position=position,
+            look_at=look_at,
+            resolution=(width, height),
+            fov_degrees=60,
+            up_hint=up_hint
+        )
+        
+        # Apply to view control
+        ctr = self._main_view.get_view_control()
+        view_params = viewport_camera.to_open3d_params(for_viewport=True)
+        ctr.convert_from_pinhole_camera_parameters(view_params, allow_arbitrary=True)
     
     def _setup_toggle(self, key: str, geometries: List[o3d.geometry.Geometry3D]):
         """Register a keyboard toggle for a group of geometries."""

@@ -2,11 +2,11 @@
 
 ## Overview
 
-This example demonstrates point cloud generation via ray casting from virtual cameras positioned around a 3D mesh. It serves as a foundation for future TEASER++ point cloud registration demonstrations.
+This example demonstrates point cloud generation via ray casting from a virtual pinhole camera positioned in front of a 3D mesh. It serves as a foundation for future TEASER++ point cloud registration demonstrations.
 
 ## Purpose
 
-Generate synthetic point cloud data from a known mesh (Utah Teapot) by simulating depth sensor acquisition from multiple viewpoints. The resulting point cloud can later be used for registration experiments.
+Generate synthetic point cloud data from a known mesh (Utah Teapot) by simulating depth sensor acquisition. The resulting point cloud can later be used for registration experiments.
 
 ---
 
@@ -16,205 +16,261 @@ Generate synthetic point cloud data from a known mesh (Utah Teapot) by simulatin
 
 ```
 teaser_python_raycasting/
-├── teaser_python_raycasting.py   # Main entry point
-├── viewer.py                      # 3D visualization module
-├── geometry_data.py               # Mesh loading utilities
-└── render_option.json             # Open3D render settings
+├── main.py                      # Entry point - orchestration
+├── config.py                    # Constants and settings
+├── geometry_data.py             # Mesh loading utilities
+├── render_option.json           # Open3D render settings
+│
+├── camera/
+│   ├── __init__.py
+│   └── pinhole.py               # PinholeCamera class
+│
+├── raycasting/
+│   ├── __init__.py
+│   └── raycaster.py             # MeshRaycaster class
+│
+└── visualization/
+    ├── __init__.py
+    ├── camera_geometry.py       # Camera frustum/marker creation
+    └── dual_viewer.py           # DualViewer class
 ```
 
 ### Module Dependencies
 
 ```
-teaser_python_raycasting.py
-    ├── viewer.Viewer
-    └── geometry_data.load_teapot
+main.py
+    ├── config (constants)
+    ├── geometry_data.load_teapot
+    ├── camera.PinholeCamera
+    ├── raycasting.MeshRaycaster
+    └── visualization.DualViewer, create_camera_geometries
 
-viewer.py
-    └── open3d (visualization)
+camera/pinhole.py
+    ├── config.DEFAULT_FOV_DEGREES
+    └── open3d (camera parameters)
 
-geometry_data.py
-    └── open3d (I/O, geometry)
+raycasting/raycaster.py
+    ├── camera.PinholeCamera
+    ├── config.DEBUG
+    └── open3d (RaycastingScene)
+
+visualization/dual_viewer.py
+    ├── camera.PinholeCamera
+    ├── config (window settings)
+    └── open3d (Visualizer)
+
+visualization/camera_geometry.py
+    ├── camera.PinholeCamera
+    ├── config.CAMERA_COLOR
+    └── open3d (geometry primitives)
 ```
 
 ---
 
 ## Module Specifications
 
-### 1. teaser_python_raycasting.py
+### 1. config.py
 
-**Purpose:** Main script that orchestrates mesh loading, ray casting, and visualization.
+**Purpose:** Centralized configuration constants.
 
-#### Configuration Constants
+#### Colors
 
 | Constant | Value | Description |
 |----------|-------|-------------|
 | `POINT_CLOUD_COLOR` | `[0.04, 0.78, 0.85]` | Cyan - generated point cloud |
 | `MESH_COLOR` | `[0.95, 0.45, 0.18]` | Orange - source mesh |
-| `CAMERA_COLOR` | `[0.9, 0.2, 0.6]` | Magenta - camera frustums |
-| `NUM_RAYS` | `5000` | Total rays cast across all cameras |
-| `CAMERA_DISTANCE` | `0.5` | Base distance from object center |
-| `CAMERA_POSITIONS_COUNT` | `6` | Number of virtual cameras |
+| `CAMERA_COLOR` | `[0.9, 0.2, 0.6]` | Magenta - camera visualization |
+| `BACKGROUND_COLOR` | `[0.08, 0.08, 0.12]` | Dark gray background |
 
-#### Functions
+#### Raycasting Defaults
 
-##### `generate_camera_positions(center, distance, count) -> (positions, directions)`
+| Constant | Value | Description |
+|----------|-------|-------------|
+| `DEFAULT_NUM_RAYS` | `5000` | Target number of rays |
+| `DEFAULT_CAMERA_DISTANCE` | `0.5` | Base distance from object center |
+| `DEFAULT_FOV_DEGREES` | `60` | Camera field of view |
 
-Generates camera positions distributed uniformly around an object using **Fibonacci sphere sampling**.
+#### Visualization
 
-- **Input:**
-  - `center`: 3D point (object center)
-  - `distance`: Radius from center
-  - `count`: Number of cameras
-- **Output:**
-  - `positions`: `ndarray[count, 3]` - camera world positions
-  - `directions`: `ndarray[count, 3]` - normalized look directions (toward center)
+| Constant | Value | Description |
+|----------|-------|-------------|
+| `MAIN_WINDOW_WIDTH` | `1280` | Main view window width |
+| `MAIN_WINDOW_HEIGHT` | `960` | Main view window height |
+| `CAMERA_VIEW_SCALE` | `8` | Scale factor for camera view window |
+| `POINT_SIZE` | `8.0` | Point size in main view |
+| `LINE_WIDTH` | `3.0` | Line width for frustums |
 
-##### `cast_rays_at_mesh(mesh, camera_pos, look_dir, num_rays, fov_degrees=60) -> (hit_points, hit_normals)`
+#### Debug
 
-Casts random rays from a virtual pinhole camera and returns intersection points.
-
-- **Input:**
-  - `mesh`: Open3D TriangleMesh
-  - `camera_pos`: 3D camera position
-  - `look_dir`: Normalized view direction
-  - `num_rays`: Number of rays to cast
-  - `fov_degrees`: Field of view cone angle
-- **Output:**
-  - `hit_points`: `ndarray[N, 3]` - 3D intersection points
-  - `hit_normals`: `ndarray[N, 3]` - Surface normals at hits
-- **Algorithm:**
-  1. Build orthonormal camera basis (right, up, forward)
-  2. Generate random ray directions within FOV cone
-  3. Use Open3D's `RaycastingScene.cast_rays()`
-  4. Filter valid hits (finite t_hit values)
-  5. Compute hit positions: `origin + direction * t`
-
-##### `generate_point_cloud_from_mesh(mesh, num_total_rays, num_cameras, camera_distance) -> (point_cloud, positions, directions)`
-
-High-level function combining camera generation and ray casting.
-
-- **Process:**
-  1. Compute mesh bounding box and center
-  2. Adjust camera distance based on mesh extent
-  3. Generate camera positions (Fibonacci sphere)
-  4. Cast `num_total_rays / num_cameras` rays per camera
-  5. Combine all hit points into single point cloud
-  6. Apply voxel downsampling (0.001 voxel size) for deduplication
-- **Output:**
-  - `point_cloud`: Open3D PointCloud with points and normals
-  - `positions`: Camera position array
-  - `directions`: Camera direction array
-
-##### `create_camera_frustum(position, direction, scale, fov_degrees) -> LineSet`
-
-Creates a wireframe frustum visualization for a camera.
-
-- **Geometry:** 9 vertices, 16 line segments
-  - Apex at camera position
-  - Near plane (4 corners)
-  - Far plane (4 corners)
-
-##### `create_camera_marker(position, direction, scale) -> [TriangleMesh, LineSet]`
-
-Creates a sphere marker and direction indicator line.
-
-##### `main()`
-
-Execution flow:
-1. Load Utah Teapot mesh
-2. Generate point cloud via ray casting
-3. Create camera visualizations (frustums + markers)
-4. Configure Viewer with geometries and toggle groups
-5. Launch interactive visualization
+| Constant | Value | Description |
+|----------|-------|-------------|
+| `DEBUG` | `False` | Enable verbose debug output |
 
 ---
 
-### 2. viewer.py
+### 2. camera/pinhole.py
 
-**Purpose:** Abstraction layer for Open3D visualization with dual-backend support.
+**Purpose:** Encapsulates pinhole camera model with convention handling.
 
-#### Environment Variables
+#### Class: `PinholeCamera`
 
-| Variable | Effect |
-|----------|--------|
-| `OPEN3D_CPU_RENDERING=1` | Force CPU rendering |
-| `OPEN3D_FORCE_LEGACY=1` | Force legacy OpenGL visualizer |
-| `WAYLAND_DISPLAY` | Auto-detected; influences backend choice |
-
-#### Classes
-
-##### `SceneObject` (dataclass)
-
-```python
-@dataclass
-class SceneObject:
-    name: str                           # Unique identifier
-    geometry: o3d.geometry.Geometry3D   # Point cloud, mesh, or line set
-    color: Optional[List[float]]        # RGB [0-1]
-    group: Optional[str]                # Toggle group name
-    visible: bool = True                # Initial visibility
-```
-
-##### `RenderSettings` (dataclass)
-
-```python
-@dataclass
-class RenderSettings:
-    background_color: List[float]  # Default: [0.08, 0.08, 0.12]
-    point_size: float              # Default: 8.0
-    line_width: float              # Default: 3.0
-```
-
-- **`from_json(path)`**: Load from JSON file
-- **`to_dict()`**: Serialize to dictionary
-
-##### `Viewer`
-
-Main visualization class with method chaining API.
+Handles the complexity of different coordinate conventions used by Open3D's raycasting (+Z = look) vs viewport (-Z = look, OpenGL convention).
 
 **Constructor:**
 ```python
-Viewer(
-    title: str = "3D Viewer",
-    width: int = 1280,
-    height: int = 960,
-    render_settings: Optional[RenderSettings] = None,
-    render_option_path: Optional[str] = None,
+PinholeCamera(
+    position,           # Camera position in world coordinates (3,)
+    look_at,            # Point the camera is looking at (3,)
+    resolution=(640, 480),  # (width, height) in pixels
+    fov_degrees=60,     # Horizontal field of view
+    up_hint=None        # Up direction hint (default: [0, 1, 0])
 )
 ```
+
+**Properties - Basic:**
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `position` | `ndarray[3]` | Camera position in world |
+| `look_at` | `ndarray[3]` | Target point |
+| `look_direction` | `ndarray[3]` | Unit look vector |
+| `right` | `ndarray[3]` | Camera X axis in world |
+| `up` | `ndarray[3]` | Camera Y axis in world |
+| `width`, `height` | `int` | Image dimensions |
+| `resolution` | `tuple` | (width, height) |
+| `fov_degrees`, `fov_radians` | `float` | Field of view |
+
+**Properties - Intrinsics:**
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `focal_length` | `float` | Focal length in pixels |
+| `intrinsic_matrix` | `ndarray[3,3]` | Camera matrix K |
+| `intrinsic` | `PinholeCameraIntrinsic` | Open3D intrinsic object |
+
+**Properties - Extrinsics:**
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `extrinsic_for_raycasting` | `ndarray[4,4]` | World-to-camera (+Z = look) |
+| `extrinsic_for_viewport` | `ndarray[4,4]` | World-to-camera (-Z = look) |
 
 **Methods:**
 
 | Method | Description |
 |--------|-------------|
-| `add(name, geometry, color, group, visible)` | Add single geometry |
-| `add_many(geometries, prefix, color, group, visible)` | Add multiple geometries |
-| `add_toggle(key, group)` | Register keyboard toggle |
-| `show()` | Display window (blocking) |
-
-**Backend Selection Logic:**
-```
-if modern_visualizer_available() and not FORCE_LEGACY:
-    try modern (O3DVisualizer with Filament)
-    on failure → fallback to legacy
-else:
-    try legacy (VisualizerWithKeyCallback)
-    on failure → try modern as last resort
-```
-
-**Modern Visualizer Features:**
-- Filament-based rendering
-- Built-in settings panel (`show_settings = True`)
-- Material support (shaders, point size, line width)
-
-**Legacy Visualizer Features:**
-- OpenGL-based rendering
-- Keyboard callbacks for toggles
-- JSON-based render options
+| `to_open3d_params(for_viewport=False)` | Create `PinholeCameraParameters` |
+| `scaled(scale)` | Create camera with scaled resolution |
+| `debug_info()` | Return detailed debug string |
 
 ---
 
-### 3. geometry_data.py
+### 3. raycasting/raycaster.py
+
+**Purpose:** Casts rays from pinhole camera onto triangle mesh.
+
+#### Class: `MeshRaycaster`
+
+Builds raycasting scene once and reuses for efficiency.
+
+**Constructor:**
+```python
+MeshRaycaster(mesh: o3d.geometry.TriangleMesh)
+```
+
+**Properties:**
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `mesh` | `TriangleMesh` | The mesh being raycasted |
+| `mesh_center` | `ndarray[3]` | Bounding box center |
+| `mesh_extent` | `ndarray[3]` | Bounding box extent |
+
+**Methods:**
+
+##### `cast_from_camera(camera, return_ray_info=False)`
+
+Cast rays and return hit data.
+
+- **Input:**
+  - `camera`: `PinholeCamera` to cast from
+  - `return_ray_info`: If True, also return ray origins/directions
+- **Output:**
+  - `hit_points`: `ndarray[N, 3]` - Intersection points
+  - `hit_normals`: `ndarray[N, 3]` - Surface normals
+  - (optional) `ray_origins`, `ray_directions`
+
+##### `generate_point_cloud(camera, voxel_size=0.001, verbose=True)`
+
+Generate point cloud from camera raycasting.
+
+- **Input:**
+  - `camera`: `PinholeCamera`
+  - `voxel_size`: Downsampling voxel size (None to skip)
+  - `verbose`: Print progress
+- **Output:**
+  - `point_cloud`: Open3D PointCloud with normals
+
+---
+
+### 4. visualization/camera_geometry.py
+
+**Purpose:** Create 3D visualization geometries for cameras.
+
+#### Functions
+
+##### `create_camera_frustum(camera, scale=0.03, color=None) -> LineSet`
+
+Creates wireframe frustum visualization.
+
+- **Geometry:** 9 vertices, 16 line segments
+  - Apex at camera position
+  - Near plane (4 corners at `scale` distance)
+  - Far plane (4 corners at `scale * 3` distance)
+
+##### `create_camera_marker(camera, scale=0.015, color=None) -> [TriangleMesh, LineSet]`
+
+Creates sphere marker at position with direction line.
+
+##### `create_camera_geometries(cameras, frustum_scale, marker_scale, color=None) -> List[Geometry3D]`
+
+Batch creation for multiple cameras.
+
+---
+
+### 5. visualization/dual_viewer.py
+
+**Purpose:** Synchronized dual-window visualization.
+
+#### Class: `DualViewer`
+
+Shows two windows simultaneously:
+1. **Main View** - External perspective of scene
+2. **Camera View** - What the raycasting camera sees
+
+**Methods:**
+
+##### `set_main_view(geometries, toggles=None, title, width, height)`
+
+Configure main view window.
+
+- `geometries`: List of all geometries
+- `toggles`: Dict mapping key chars to geometry lists, e.g., `{'M': [mesh], 'C': camera_geoms}`
+
+##### `set_camera_view(camera, geometries, title, scale)`
+
+Configure camera view window.
+
+- `camera`: `PinholeCamera` whose viewpoint to use
+- `scale`: Window scale factor (camera resolution is typically low)
+
+##### `run()`
+
+Run shared event loop. Closing either window exits.
+
+---
+
+### 6. geometry_data.py
 
 **Purpose:** Mesh loading with auto-download and caching.
 
@@ -223,13 +279,6 @@ else:
 | Constant | Value |
 |----------|-------|
 | `_DATA_DIR` | `../example_data/` (relative to script) |
-
-#### Mesh Sources
-
-| Mesh | URL | Filename | Default Scale |
-|------|-----|----------|---------------|
-| Teapot | Stanford CS148 | `teapot.obj` | 0.15 |
-| Bunny | (local only) | `bun_zipper_res3.ply` | 0.15 |
 
 #### Functions
 
@@ -243,19 +292,27 @@ else:
 
 ##### `load_bunny(scale=None, center=True) -> TriangleMesh`
 
-1. Search data directory and test data paths
-2. Support `.ply` and `.pcd` formats
-3. For `.pcd`: convert via ball-pivoting reconstruction
-4. On failure, return torus fallback mesh
-
-##### `_normalize_mesh(mesh, target_scale)`
-
-- Translate center to origin
-- Scale uniformly so max extent equals `target_scale`
+Similar to teapot, for Stanford bunny mesh.
 
 ---
 
-### 4. render_option.json
+### 7. main.py
+
+**Purpose:** Entry point orchestrating all modules.
+
+#### Execution Flow
+
+1. Load Utah Teapot mesh via `geometry_data.load_teapot()`
+2. Create `MeshRaycaster` and get mesh bounds
+3. Create `PinholeCamera` positioned on +X axis looking at mesh center
+4. Generate point cloud via `raycaster.generate_point_cloud(camera)`
+5. Create camera visualization geometries
+6. Configure `DualViewer` with both windows
+7. Run visualization
+
+---
+
+### 8. render_option.json
 
 Open3D legacy visualizer configuration.
 
@@ -267,13 +324,12 @@ Open3D legacy visualizer configuration.
 | `point_size` | `8` | Large points for visibility |
 | `line_width` | `3` | Thick lines for camera frustums |
 | `light_on` | `true` | Enable scene lighting |
-| `mesh_shade_option` | `0` | Smooth shading |
 
 ---
 
 ## User Interaction
 
-### Keyboard Controls (Legacy Mode)
+### Keyboard Controls (Main View)
 
 | Key | Action |
 |-----|--------|
@@ -301,43 +357,48 @@ Open3D legacy visualizer configuration.
 ============================================================
 
 [1/4] Loading Utah Teapot mesh...
-  Mesh vertices: 3644
+  Mesh vertices: 3241
   Mesh triangles: 6320
 
-[2/4] Generating point cloud via ray casting...
-Generating point cloud from 6 camera positions...
-Rays per camera: 833
-  Camera 1: 523 hits
-  Camera 2: 498 hits
-  ...
-Total points generated: 3012
-Points after deduplication: 607
+[2/4] Setting up camera...
+  Resolution: 71x71
+  Distance from center: 0.654
 
-[3/4] Creating camera visualizations...
+[3/4] Generating point cloud via ray casting...
+
+Generating point cloud...
+  Resolution: 71x71 (5041 rays)
+  Hits: 49
+  Points after deduplication: 49
 
 [4/4] Preparing visualization...
-  Point cloud points: 607
-
-==================================================
-  KEYBOARD CONTROLS
-==================================================
-  [M] Toggle mesh visibility
-  [C] Toggle cameras visibility
-  [Q] or [ESC] Quit
-==================================================
+  Point cloud points: 49
 
 ============================================================
   VISUALIZATION
 ============================================================
-  Use mouse to orbit, zoom, and pan
+  Two windows are open:
+    1. Camera View - what the raycasting camera sees
+    2. Main View - external view of the scene
+------------------------------------------------------------
+  Main View Controls:
+    [C] Toggle C visibility
+    [M] Toggle M visibility
+------------------------------------------------------------
+  Close either window to exit
 ============================================================
 ```
 
 ### Visual Output
 
-- **Point Cloud:** Cyan points on teapot surface
-- **Mesh:** Orange semi-transparent teapot (toggleable)
-- **Cameras:** Magenta frustums with sphere markers (toggleable)
+- **Main View:** External perspective showing:
+  - Cyan point cloud on teapot surface
+  - Orange teapot mesh (toggleable with M)
+  - Magenta camera frustum and marker (toggleable with C)
+
+- **Camera View:** What the raycasting camera sees:
+  - Teapot and point cloud from camera's perspective
+  - Scaled up from raycasting resolution for visibility
 
 ---
 
@@ -352,10 +413,9 @@ Points after deduplication: 607
 
 ## Known Limitations
 
-1. **WSL/Wayland:** Modern visualizer may fail; auto-fallback to legacy
-2. **`o3d.visualization.rendering`:** Not available in all Open3D builds
-3. **Ray casting coverage:** Depends on camera count and FOV; some surface areas may be under-sampled
-4. **Voxel downsampling:** Fixed 0.001 voxel size may be too aggressive/conservative for different mesh scales
+1. **WSL/Wayland:** Dual window visualization may have issues
+2. **Single camera:** Current implementation uses one camera; limited surface coverage
+3. **Voxel downsampling:** Fixed 0.001 voxel size may need adjustment for different mesh scales
 
 ---
 
@@ -363,9 +423,7 @@ Points after deduplication: 607
 
 This example is designed to integrate with TEASER++ registration:
 
-1. Generate two point clouds from different camera configurations
+1. Generate two point clouds with different camera positions/transformations
 2. Add noise/outliers to simulate real sensor data
 3. Use TEASER++ to estimate transformation between clouds
 4. Visualize registration result with ground truth comparison
-
-

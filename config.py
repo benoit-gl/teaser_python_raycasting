@@ -15,12 +15,26 @@ BACKGROUND_COLOR = [0.08, 0.08, 0.12]    # Dark gray
 
 
 # =============================================================================
-# Raycasting Defaults
+# Raycasting Camera
 # =============================================================================
 
 DEFAULT_NUM_RAYS = 5000
-DEFAULT_CAMERA_DISTANCE = 0.5
 DEFAULT_FOV_DEGREES = 60
+
+# Raycasting pinhole camera setup
+RAYCASTING_CAMERA_POSITION = [-0.5, 0.0, 0.0]  # Location of pinhole camera
+RAYCASTING_CAMERA_TARGET = [0.0, 0.0, 0.0]    # Looking at origin
+RAYCASTING_CAMERA_UP = [0.0, 1.0, 0.0]        # "Up" vector
+
+
+# =============================================================================
+# Viewport Camera (Main View)
+# =============================================================================
+
+# External viewport camera setup
+VIEWPORT_CAMERA_POSITION = [0.3, 0.3, 0.5]    # Location of viewport camera
+VIEWPORT_CAMERA_TARGET = [0.0, 0.0, 0.0]      # Looking at origin
+VIEWPORT_CAMERA_UP = [0.0, 1.0, 0.0]          # "Up" vector
 
 
 # =============================================================================

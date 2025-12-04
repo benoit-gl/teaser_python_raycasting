@@ -14,7 +14,9 @@ import numpy as np
 
 from config import (
     POINT_CLOUD_COLOR, MESH_COLOR,
-    DEFAULT_NUM_RAYS, DEFAULT_CAMERA_DISTANCE
+    DEFAULT_NUM_RAYS,
+    RAYCASTING_CAMERA_POSITION, RAYCASTING_CAMERA_TARGET, RAYCASTING_CAMERA_UP,
+    VIEWPORT_CAMERA_POSITION, VIEWPORT_CAMERA_TARGET, VIEWPORT_CAMERA_UP
 )
 from geometry_data import load_teapot
 from camera import PinholeCamera
@@ -41,27 +43,20 @@ def main():
     # -------------------------------------------------------------------------
     print("\n[2/4] Setting up camera...")
     
-    # Get mesh info for camera placement
     raycaster = MeshRaycaster(teapot_mesh)
-    mesh_center = raycaster.mesh_center
-    mesh_extent = raycaster.mesh_extent
-    
-    # Calculate camera distance and resolution
-    max_extent = np.max(mesh_extent)
-    camera_distance = DEFAULT_CAMERA_DISTANCE + max_extent
     resolution = int(np.ceil(np.sqrt(DEFAULT_NUM_RAYS)))
     
-    # Position camera on +X axis looking at mesh center
-    camera_position = mesh_center + np.array([camera_distance, 0, 0])
-    
+    # Create raycasting camera from config
     camera = PinholeCamera(
-        position=camera_position,
-        look_at=mesh_center,
-        resolution=(resolution, resolution)
+        position=RAYCASTING_CAMERA_POSITION,
+        look_at=RAYCASTING_CAMERA_TARGET,
+        resolution=(resolution, resolution),
+        up_hint=RAYCASTING_CAMERA_UP
     )
     
+    print(f"  Position: {RAYCASTING_CAMERA_POSITION}")
+    print(f"  Target: {RAYCASTING_CAMERA_TARGET}")
     print(f"  Resolution: {resolution}x{resolution}")
-    print(f"  Distance from center: {camera_distance:.3f}")
     
     # -------------------------------------------------------------------------
     # 3. Generate point cloud
@@ -90,7 +85,10 @@ def main():
             'M': [teapot_mesh],
             'C': camera_geoms
         },
-        title="Teapot Ray Casting - Main View"
+        title="Teapot Ray Casting - Main View",
+        camera_position=VIEWPORT_CAMERA_POSITION,
+        look_at=VIEWPORT_CAMERA_TARGET,
+        up_hint=VIEWPORT_CAMERA_UP
     )
     
     # Camera view: scene from raycasting camera's perspective
