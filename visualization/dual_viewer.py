@@ -60,6 +60,10 @@ class DualViewer:
         self._spawned_clouds: List[o3d.geometry.PointCloud] = []
         self._spawn_counter: int = 0
         
+        # Accumulator view - shows all snapshots overlapping
+        self._accumulator_view: Optional[o3d.visualization.Visualizer] = None
+        self._accumulated_clouds: List[o3d.geometry.PointCloud] = []
+        
         # Color cycle for spawned point clouds (skip blue - invisible on dark background)
         self._spawn_colors: List[tuple] = [
             (0.0, 1.0, 1.0),    # Cyan
@@ -362,6 +366,9 @@ class DualViewer:
         self._spawned_windows.append(new_vis)
         self._spawned_clouds.append(highres_cloud)
         
+        # Add to accumulator view (shows all snapshots overlapping)
+        self._add_to_accumulator(highres_cloud)
+        
         original_count = len(self._point_cloud.points) if self._point_cloud is not None else 0
         print(f"[Spawn] Created '{window_title}' with {len(highres_cloud.points)} points (original: {original_count}, ratio: {len(highres_cloud.points)/max(1, original_count):.1f}x)")
         
@@ -597,6 +604,43 @@ class DualViewer:
             if self._camera_view is not None:
                 self._camera_view.update_geometry(self._point_cloud)
     
+    def _create_accumulator_view(self):
+        """Create the accumulator viewport that shows all snapshots overlapping."""
+        self._accumulator_view = o3d.visualization.Visualizer()
+        self._accumulator_view.create_window(
+            window_name="Accumulated Snapshots",
+            width=MAIN_WINDOW_WIDTH,
+            height=MAIN_WINDOW_HEIGHT
+        )
+        
+        # Configure render options
+        render_opt = self._accumulator_view.get_render_option()
+        render_opt.background_color = np.array(BACKGROUND_COLOR)
+        render_opt.point_size = POINT_SIZE
+        
+        print("[Accumulator] Viewport created - snapshots will appear here")
+    
+    def _add_to_accumulator(self, point_cloud: o3d.geometry.PointCloud):
+        """Add a point cloud to the accumulator view."""
+        if self._accumulator_view is None:
+            return
+        
+        # Make a copy so the accumulator has its own reference
+        cloud_copy = o3d.geometry.PointCloud(point_cloud)
+        self._accumulated_clouds.append(cloud_copy)
+        
+        # Add to visualizer
+        self._accumulator_view.add_geometry(cloud_copy, reset_bounding_box=False)
+        
+        # On first addition, set up the view to orbit around the origin
+        if len(self._accumulated_clouds) == 1:
+            self._accumulator_view.reset_view_point(True)
+            # Set camera to orbit around origin (where all snapshots are centered)
+            ctr = self._accumulator_view.get_view_control()
+            ctr.set_lookat(np.array([0.0, 0.0, 0.0]))
+        
+        print(f"[Accumulator] Added snapshot #{len(self._accumulated_clouds)} ({len(cloud_copy.points)} points)")
+    
     def run(self):
         """
         Run the dual-window visualization.
@@ -607,6 +651,9 @@ class DualViewer:
         if self._main_view is None and self._camera_view is None:
             print("Warning: No views configured")
             return
+        
+        # Create accumulator view at launch
+        self._create_accumulator_view()
         
         self._print_controls()
         
@@ -634,6 +681,12 @@ class DualViewer:
                     running = False
                 self._main_view.update_renderer()
             
+            # Update accumulator view
+            if self._accumulator_view is not None:
+                if not self._accumulator_view.poll_events():
+                    running = False
+                self._accumulator_view.update_renderer()
+            
             # Update spawned point cloud windows (remove closed ones)
             windows_to_remove = []
             for i, spawned_vis in enumerate(self._spawned_windows):
@@ -653,6 +706,9 @@ class DualViewer:
             self._camera_view.destroy_window()
         if self._main_view is not None:
             self._main_view.destroy_window()
+        if self._accumulator_view is not None:
+            self._accumulator_view.destroy_window()
+            self._accumulated_clouds.clear()
         
         # Clean up any remaining spawned windows
         for spawned_vis in self._spawned_windows:
@@ -667,9 +723,10 @@ class DualViewer:
         print("=" * 60)
         
         if self._camera_view and self._main_view:
-            print("  Two windows are open:")
+            print("  Windows open:")
             print("    1. Camera View - what the raycasting camera sees")
             print("    2. Main View - external view of the scene")
+            print("    3. Accumulated Snapshots - all snapshots overlapping (centered+aligned)")
         
         if self._toggle_states:
             print("-" * 60)
