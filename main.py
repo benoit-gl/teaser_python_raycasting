@@ -94,6 +94,9 @@ def main():
     # Register camera geometries for syncing with camera view
     viewer.set_camera_geometries(camera_geoms, frustum_scale=0.02, marker_scale=0.015)
     
+    # Register raycaster for live point cloud updates
+    viewer.set_raycaster(raycaster, point_cloud)
+    
     # Camera view: scene from raycasting camera's perspective
     viewer.set_camera_view(
         camera=camera,
