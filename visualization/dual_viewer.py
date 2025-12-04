@@ -428,8 +428,10 @@ class DualViewer:
         if self._toggle_states:
             print("-" * 60)
             print("  Main View Controls:")
+            key_labels = {'C': 'camera', 'M': 'mesh'}
             for key in sorted(self._toggle_states.keys()):
-                print(f"    [{key}] Toggle {key.lower()} visibility")
+                label = key_labels.get(key, key.lower())
+                print(f"    [{key}] Toggle {label} visibility")
         
         print("-" * 60)
         print("  Close either window to exit")
