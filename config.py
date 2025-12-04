@@ -11,7 +11,7 @@ Centralizes all magic numbers, colors, and feature flags.
 POINT_CLOUD_COLOR = [0.04, 0.78, 0.85]   # Cyan
 MESH_COLOR = [0.95, 0.45, 0.18]          # Orange
 CAMERA_COLOR = [0.9, 0.2, 0.6]           # Magenta
-BACKGROUND_COLOR = [0.08, 0.08, 0.12]    # Dark gray
+BACKGROUND_COLOR = [0.08, 0.08, 0.12]    # Dark blue-gray
 
 
 # =============================================================================
@@ -22,7 +22,7 @@ DEFAULT_NUM_RAYS = 5000
 DEFAULT_FOV_DEGREES = 60
 
 # Raycasting pinhole camera setup
-RAYCASTING_CAMERA_POSITION = [-0.5, 0.0, 0.0]  # Location of pinhole camera
+RAYCASTING_CAMERA_POSITION = [0.5, 0, 0]  # Location of pinhole camera
 RAYCASTING_CAMERA_TARGET = [0.0, 0.0, 0.0]    # Looking at origin
 RAYCASTING_CAMERA_UP = [0.0, 1.0, 0.0]        # "Up" vector
 
