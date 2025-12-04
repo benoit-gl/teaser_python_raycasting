@@ -335,6 +335,9 @@ Open3D legacy visualizer configuration.
 |-----|--------|
 | `M` | Toggle mesh visibility |
 | `C` | Toggle camera visibility |
+| `P` | Toggle point cloud visibility |
+| `SPACE` | Raycast at 4x resolution to new window (snapshot) |
+| `R` | Perform TEASER++ registration on accumulated snapshots |
 | `Q` / `ESC` | Quit |
 
 ### Mouse Controls
@@ -408,6 +411,38 @@ Generating point cloud...
 |---------|---------|---------|
 | `open3d` | ≥0.11.0 | 3D visualization, ray casting |
 | `numpy` | Any | Numerical operations |
+| `scipy` | Any | KD-tree for feature matching |
+| `teaserpp_python` | Any | TEASER++ registration solver |
+
+---
+
+## TEASER++ Registration
+
+### Overview
+
+The application supports TEASER++ point cloud registration on accumulated snapshots. Press `R` in the Main View to register all accumulated point cloud snapshots.
+
+### Registration Workflow
+
+1. **Capture snapshots**: Move the camera view and press `SPACE` to capture high-resolution point cloud snapshots from different viewpoints
+2. **Accumulate snapshots**: Each snapshot is added to the "Accumulated Snapshots" window with a unique color
+3. **Register**: Press `R` to perform TEASER++ registration, aligning all snapshots to the first one
+
+### Registration Algorithm
+
+1. **FPFH Feature Extraction**: Fast Point Feature Histograms (FPFH) are computed for each point cloud after voxel downsampling
+2. **Correspondence Matching**: Mutual nearest neighbors in FPFH feature space establish putative correspondences
+3. **TEASER++ Solving**: The robust TEASER++ solver estimates the rigid transformation (rotation + translation) while rejecting outlier correspondences
+4. **Transformation**: Each subsequent cloud is transformed to align with the reference (first) cloud
+
+### Parameters
+
+| Parameter | Value | Description |
+|-----------|-------|-------------|
+| Voxel size | 0.01 | Downsampling size for FPFH computation |
+| Noise bound | voxel_size | Expected correspondence noise bound |
+| Scaling | Disabled | Only rigid transformation estimated |
+| Algorithm | GNC-TLS | Graduated Non-Convexity with Truncated Least Squares |
 
 ---
 
@@ -416,14 +451,21 @@ Generating point cloud...
 1. **WSL/Wayland:** Dual window visualization may have issues
 2. **Single camera:** Current implementation uses one camera; limited surface coverage
 3. **Voxel downsampling:** Fixed 0.001 voxel size may need adjustment for different mesh scales
+4. **Registration minimum:** At least 2 snapshots required for TEASER++ registration
 
 ---
 
-## Future Integration
+## TEASER++ Integration
 
-This example is designed to integrate with TEASER++ registration:
+This example now integrates with TEASER++ registration:
 
-1. Generate two point clouds with different camera positions/transformations
-2. Add noise/outliers to simulate real sensor data
-3. Use TEASER++ to estimate transformation between clouds
-4. Visualize registration result with ground truth comparison
+1. ✅ Generate point clouds from different camera positions (use `SPACE` to capture)
+2. ✅ Point clouds are centered and aligned to camera direction for canonical patches
+3. ✅ Use TEASER++ to estimate transformation between clouds (press `R`)
+4. ✅ Visualize registration result in the Accumulated Snapshots window
+
+### Potential Enhancements
+
+- Add noise/outliers simulation for robustness testing
+- Display ground truth vs estimated transformation comparison
+- ICP refinement after TEASER++ coarse registration

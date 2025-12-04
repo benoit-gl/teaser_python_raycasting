@@ -8,6 +8,8 @@ raycasting camera's perspective), running simultaneously.
 from typing import List, Dict, Callable, Optional
 import numpy as np
 import open3d as o3d
+from scipy.spatial import cKDTree
+import teaserpp_python
 
 from camera import PinholeCamera
 from config import (
@@ -73,6 +75,9 @@ class DualViewer:
             (0.0, 1.0, 0.0),    # Green
         ]
         self._color_names: List[str] = ['Cyan', 'Magenta', 'Yellow', 'Red', 'Green']
+        
+        # TEASER++ registration voxel size for FPFH features
+        self._teaser_voxel_size: float = 0.01
     
     def _get_current_preview_color(self) -> tuple:
         """Get the color that will be used for the next spawn (and shown in live preview)."""
@@ -224,6 +229,9 @@ class DualViewer:
         
         # Set up spacebar to spawn point cloud windows
         self._setup_spacebar_spawn()
+        
+        # Set up 'R' key for TEASER++ registration
+        self._setup_registration_key()
     
     def _set_viewport_camera(
         self,
@@ -641,6 +649,190 @@ class DualViewer:
         
         print(f"[Accumulator] Added snapshot #{len(self._accumulated_clouds)} ({len(cloud_copy.points)} points)")
     
+    def _extract_fpfh_features(self, pcd: o3d.geometry.PointCloud, voxel_size: float) -> np.ndarray:
+        """
+        Extract FPFH features from a point cloud.
+        
+        Args:
+            pcd: Open3D point cloud (will be modified - normals estimated if missing)
+            voxel_size: Voxel size for radius computation
+            
+        Returns:
+            FPFH features as Nx33 numpy array
+        """
+        radius_normal = voxel_size * 2
+        pcd.estimate_normals(
+            o3d.geometry.KDTreeSearchParamHybrid(radius=radius_normal, max_nn=30))
+        
+        radius_feature = voxel_size * 5
+        fpfh = o3d.pipelines.registration.compute_fpfh_feature(
+            pcd, o3d.geometry.KDTreeSearchParamHybrid(radius=radius_feature, max_nn=100))
+        return np.array(fpfh.data).T
+    
+    def _find_correspondences(
+        self,
+        feats0: np.ndarray,
+        feats1: np.ndarray,
+        mutual_filter: bool = True
+    ) -> tuple:
+        """
+        Find point correspondences based on FPFH feature similarity.
+        
+        Args:
+            feats0: FPFH features from first point cloud (Nx33)
+            feats1: FPFH features from second point cloud (Mx33)
+            mutual_filter: If True, only keep mutually nearest neighbors
+            
+        Returns:
+            Tuple of (indices_in_cloud0, indices_in_cloud1)
+        """
+        # Find nearest neighbors from cloud0 to cloud1
+        tree1 = cKDTree(feats1)
+        _, nns01 = tree1.query(feats0, k=1, workers=-1)
+        corres01_idx0 = np.arange(len(nns01))
+        corres01_idx1 = nns01
+        
+        if not mutual_filter:
+            return corres01_idx0, corres01_idx1
+        
+        # Find nearest neighbors from cloud1 to cloud0
+        tree0 = cKDTree(feats0)
+        _, nns10 = tree0.query(feats1, k=1, workers=-1)
+        corres10_idx0 = nns10
+        
+        # Keep only mutual correspondences
+        mutual_mask = (corres10_idx0[corres01_idx1] == corres01_idx0)
+        corres_idx0 = corres01_idx0[mutual_mask]
+        corres_idx1 = corres01_idx1[mutual_mask]
+        
+        return corres_idx0, corres_idx1
+    
+    def _get_teaser_solver(self, noise_bound: float) -> teaserpp_python.RobustRegistrationSolver:
+        """
+        Create and configure a TEASER++ solver.
+        
+        Args:
+            noise_bound: Expected noise bound for the registration
+            
+        Returns:
+            Configured TEASER++ solver
+        """
+        solver_params = teaserpp_python.RobustRegistrationSolver.Params()
+        solver_params.cbar2 = 1.0
+        solver_params.noise_bound = noise_bound
+        solver_params.estimate_scaling = False
+        solver_params.inlier_selection_mode = \
+            teaserpp_python.RobustRegistrationSolver.INLIER_SELECTION_MODE.PMC_EXACT
+        solver_params.rotation_tim_graph = \
+            teaserpp_python.RobustRegistrationSolver.INLIER_GRAPH_FORMULATION.CHAIN
+        solver_params.rotation_estimation_algorithm = \
+            teaserpp_python.RobustRegistrationSolver.ROTATION_ESTIMATION_ALGORITHM.GNC_TLS
+        solver_params.rotation_gnc_factor = 1.4
+        solver_params.rotation_max_iterations = 10000
+        solver_params.rotation_cost_threshold = 1e-16
+        return teaserpp_python.RobustRegistrationSolver(solver_params)
+    
+    def _perform_teaser_registration(self):
+        """
+        Perform TEASER++ registration on accumulated point cloud snapshots.
+        
+        Requires at least 2 snapshots. Registers all snapshots to the first one
+        and updates the accumulator view with the registered clouds.
+        """
+        if len(self._accumulated_clouds) < 2:
+            print(f"[TEASER++] Need at least 2 snapshots for registration (have {len(self._accumulated_clouds)})")
+            return
+        
+        print("=" * 60)
+        print("  TEASER++ REGISTRATION")
+        print("=" * 60)
+        print(f"[TEASER++] Registering {len(self._accumulated_clouds)} point cloud snapshots...")
+        
+        # Use the first cloud as reference
+        ref_cloud = self._accumulated_clouds[0]
+        voxel_size = self._teaser_voxel_size
+        
+        # Downsample reference cloud for feature extraction
+        ref_down = ref_cloud.voxel_down_sample(voxel_size=voxel_size)
+        ref_feats = self._extract_fpfh_features(ref_down, voxel_size)
+        ref_xyz = np.asarray(ref_down.points).T  # 3xN format for TEASER++
+        
+        print(f"[TEASER++] Reference cloud: {len(ref_cloud.points)} pts -> {len(ref_down.points)} after downsampling")
+        
+        # Register each subsequent cloud to the reference
+        for i in range(1, len(self._accumulated_clouds)):
+            src_cloud = self._accumulated_clouds[i]
+            original_color = np.asarray(src_cloud.colors)[0] if len(src_cloud.colors) > 0 else None
+            
+            # Downsample source cloud
+            src_down = src_cloud.voxel_down_sample(voxel_size=voxel_size)
+            src_feats = self._extract_fpfh_features(src_down, voxel_size)
+            src_xyz = np.asarray(src_down.points).T  # 3xN format for TEASER++
+            
+            print(f"[TEASER++] Cloud #{i+1}: {len(src_cloud.points)} pts -> {len(src_down.points)} after downsampling")
+            
+            # Find correspondences using FPFH features
+            corrs_ref, corrs_src = self._find_correspondences(ref_feats, src_feats, mutual_filter=True)
+            
+            if len(corrs_ref) < 3:
+                print(f"[TEASER++] Warning: Only {len(corrs_ref)} correspondences found for cloud #{i+1}, skipping")
+                continue
+            
+            print(f"[TEASER++] Found {len(corrs_ref)} putative correspondences")
+            
+            # Extract corresponding points
+            ref_corr = ref_xyz[:, corrs_ref]  # 3xK
+            src_corr = src_xyz[:, corrs_src]  # 3xK
+            
+            # Run TEASER++ registration
+            noise_bound = voxel_size
+            solver = self._get_teaser_solver(noise_bound)
+            solver.solve(src_corr, ref_corr)
+            solution = solver.getSolution()
+            
+            # Build transformation matrix
+            T = np.eye(4)
+            T[:3, :3] = solution.rotation
+            T[:3, 3] = solution.translation
+            
+            print(f"[TEASER++] Estimated transform for cloud #{i+1}:")
+            print(f"           Rotation:\n{solution.rotation}")
+            print(f"           Translation: {solution.translation}")
+            
+            # Apply transformation to the original (non-downsampled) cloud
+            # Update in-place
+            src_cloud.transform(T)
+            
+            # Restore original color (transform may affect it)
+            if original_color is not None:
+                src_cloud.paint_uniform_color(original_color)
+            
+            # Update the geometry in the accumulator view
+            if self._accumulator_view is not None:
+                self._accumulator_view.update_geometry(src_cloud)
+            
+            print(f"[TEASER++] Cloud #{i+1} registered successfully")
+        
+        # Reset view to show all registered clouds
+        if self._accumulator_view is not None:
+            self._accumulator_view.reset_view_point(True)
+            ctr = self._accumulator_view.get_view_control()
+            ctr.set_lookat(np.array([0.0, 0.0, 0.0]))
+        
+        print("=" * 60)
+        print(f"[TEASER++] Registration complete! Check 'Accumulated Snapshots' window.")
+        print("=" * 60)
+    
+    def _setup_registration_key(self):
+        """Register 'R' key callback to perform TEASER++ registration."""
+        R_KEY = ord('R')
+        
+        def registration_callback(vis):
+            self._perform_teaser_registration()
+            return False
+        
+        self._main_view.register_key_callback(R_KEY, registration_callback)
+    
     def run(self):
         """
         Run the dual-window visualization.
@@ -736,6 +928,7 @@ class DualViewer:
                 label = key_labels.get(key, key.lower())
                 print(f"    [{key}] Toggle {label} visibility")
             print(f"    [SPACE] Raycast at 4x resolution to new window")
+            print(f"    [R] TEASER++ registration on accumulated snapshots")
         
         print("-" * 60)
         print("  Close either window to exit")
