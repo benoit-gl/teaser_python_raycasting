@@ -14,8 +14,7 @@ from config import (
     BACKGROUND_COLOR,
     MAIN_WINDOW_WIDTH, MAIN_WINDOW_HEIGHT,
     CAMERA_VIEW_SCALE,
-    POINT_SIZE, LINE_WIDTH, CAMERA_VIEW_POINT_SIZE,
-    POINT_CLOUD_COLOR
+    POINT_SIZE, LINE_WIDTH, CAMERA_VIEW_POINT_SIZE
 )
 from visualization.camera_geometry import create_camera_frustum, create_camera_marker
 from raycasting import MeshRaycaster
@@ -69,6 +68,15 @@ class DualViewer:
             (1.0, 0.0, 0.0),    # Red
             (0.0, 1.0, 0.0),    # Green
         ]
+        self._color_names: List[str] = ['Cyan', 'Magenta', 'Yellow', 'Red', 'Green']
+    
+    def _get_current_preview_color(self) -> tuple:
+        """Get the color that will be used for the next spawn (and shown in live preview)."""
+        return self._spawn_colors[self._spawn_counter % len(self._spawn_colors)]
+    
+    def _get_current_color_name(self) -> str:
+        """Get the name of the current preview color."""
+        return self._color_names[self._spawn_counter % len(self._color_names)]
     
     def set_main_view(
         self,
@@ -225,13 +233,12 @@ class DualViewer:
         highres_cloud.points = o3d.utility.Vector3dVector(hit_points)
         highres_cloud.normals = o3d.utility.Vector3dVector(hit_normals)
         
-        # Apply cycled color
-        color = self._spawn_colors[self._spawn_counter % len(self._spawn_colors)]
+        # Apply cycled color (same as current preview)
+        color = self._get_current_preview_color()
+        color_name = self._get_current_color_name()
         highres_cloud.paint_uniform_color(color)
         
         self._spawn_counter += 1
-        color_names = ['Cyan', 'Magenta', 'Yellow', 'Red', 'Green']
-        color_name = color_names[(self._spawn_counter - 1) % len(color_names)]
         window_title = f"High-Res Point Cloud #{self._spawn_counter} ({color_name})"
         
         # Create new visualizer window
@@ -259,6 +266,14 @@ class DualViewer:
         
         original_count = len(self._point_cloud.points) if self._point_cloud is not None else 0
         print(f"[Spawn] Created '{window_title}' with {len(highres_cloud.points)} points (original: {original_count}, ratio: {len(highres_cloud.points)/max(1, original_count):.1f}x)")
+        
+        # Update live point cloud to show the NEW next color
+        if self._point_cloud is not None:
+            self._point_cloud.paint_uniform_color(self._get_current_preview_color())
+            if self._main_view is not None:
+                self._main_view.update_geometry(self._point_cloud)
+            if self._camera_view is not None:
+                self._camera_view.update_geometry(self._point_cloud)
     
     def set_camera_geometries(
         self,
@@ -298,6 +313,9 @@ class DualViewer:
         """
         self._raycaster = raycaster
         self._point_cloud = point_cloud
+        
+        # Apply the initial preview color
+        point_cloud.paint_uniform_color(self._get_current_preview_color())
     
     def set_camera_view(
         self,
@@ -473,7 +491,8 @@ class DualViewer:
             # Update point cloud in-place
             self._point_cloud.points = o3d.utility.Vector3dVector(hit_points)
             self._point_cloud.normals = o3d.utility.Vector3dVector(hit_normals)
-            self._point_cloud.paint_uniform_color(POINT_CLOUD_COLOR)
+            # Use the current preview color (shows what next spawn will be)
+            self._point_cloud.paint_uniform_color(self._get_current_preview_color())
             
             # Notify visualizers that geometry changed
             self._main_view.update_geometry(self._point_cloud)
