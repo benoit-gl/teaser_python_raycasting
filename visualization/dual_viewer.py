@@ -247,11 +247,11 @@ class DualViewer:
             # Camera position in world coords: -R^T @ t
             position = -R.T @ t
             
-            # Camera axes from rotation matrix rows (OpenGL convention: -Z is forward)
-            right = R[0, :]
+            # Camera axes from rotation matrix rows
+            # Open3D viewport stores the third row as the direction the camera is facing
+            # (opposite of standard OpenGL convention where -Z is forward)
             up = R[1, :]
-            backward = R[2, :]  # Camera looks down -Z
-            look_dir = -backward
+            look_dir = R[2, :]  # Forward direction from viewport extrinsic
             
             # Compute look_at point (1 unit in front of camera)
             look_at = position + look_dir
