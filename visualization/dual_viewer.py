@@ -57,16 +57,12 @@ class DualViewer:
         self._raycaster: Optional[MeshRaycaster] = None
         self._point_cloud: Optional[o3d.geometry.PointCloud] = None
         
-        # Spawned point cloud windows
-        self._spawned_windows: List[o3d.visualization.Visualizer] = []
-        self._spawned_clouds: List[o3d.geometry.PointCloud] = []
-        self._spawn_counter: int = 0
-        
         # Accumulator view - shows all snapshots overlapping
         self._accumulator_view: Optional[o3d.visualization.Visualizer] = None
         self._accumulated_clouds: List[o3d.geometry.PointCloud] = []
+        self._spawn_counter: int = 0
         
-        # Color cycle for spawned point clouds (skip blue - invisible on dark background)
+        # Color cycle for snapshot point clouds (skip blue - invisible on dark background)
         self._spawn_colors: List[tuple] = [
             (0.0, 1.0, 1.0),    # Cyan
             (1.0, 0.0, 1.0),    # Magenta
@@ -349,36 +345,12 @@ class DualViewer:
         highres_cloud.paint_uniform_color(color)
         
         self._spawn_counter += 1
-        window_title = f"High-Res Point Cloud #{self._spawn_counter} ({color_name})"
-        
-        # Create new visualizer window
-        new_vis = o3d.visualization.Visualizer()
-        new_vis.create_window(
-            window_name=window_title,
-            width=MAIN_WINDOW_WIDTH,
-            height=MAIN_WINDOW_HEIGHT
-        )
-        
-        # Add point cloud
-        new_vis.add_geometry(highres_cloud)
-        
-        # Configure render options
-        render_opt = new_vis.get_render_option()
-        render_opt.background_color = np.array(BACKGROUND_COLOR)
-        render_opt.point_size = POINT_SIZE
-        
-        # Reset view to fit the point cloud
-        new_vis.reset_view_point(True)
-        
-        # Store references
-        self._spawned_windows.append(new_vis)
-        self._spawned_clouds.append(highres_cloud)
         
         # Add to accumulator view (shows all snapshots overlapping)
         self._add_to_accumulator(highres_cloud)
         
         original_count = len(self._point_cloud.points) if self._point_cloud is not None else 0
-        print(f"[Spawn] Created '{window_title}' with {len(highres_cloud.points)} points (original: {original_count}, ratio: {len(highres_cloud.points)/max(1, original_count):.1f}x)")
+        print(f"[Snapshot] #{self._spawn_counter} ({color_name}): {len(highres_cloud.points)} points (original: {original_count}, ratio: {len(highres_cloud.points)/max(1, original_count):.1f}x)")
         
         # Update live point cloud to show the NEW next color
         if self._point_cloud is not None:
@@ -624,7 +596,7 @@ class DualViewer:
         # Configure render options
         render_opt = self._accumulator_view.get_render_option()
         render_opt.background_color = np.array(BACKGROUND_COLOR)
-        render_opt.point_size = POINT_SIZE
+        render_opt.point_size = POINT_SIZE / 2
         
         print("[Accumulator] Viewport created - snapshots will appear here")
     
@@ -878,20 +850,6 @@ class DualViewer:
                 if not self._accumulator_view.poll_events():
                     running = False
                 self._accumulator_view.update_renderer()
-            
-            # Update spawned point cloud windows (remove closed ones)
-            windows_to_remove = []
-            for i, spawned_vis in enumerate(self._spawned_windows):
-                if not spawned_vis.poll_events():
-                    windows_to_remove.append(i)
-                else:
-                    spawned_vis.update_renderer()
-            
-            # Clean up closed spawned windows (reverse order to preserve indices)
-            for i in reversed(windows_to_remove):
-                self._spawned_windows[i].destroy_window()
-                del self._spawned_windows[i]
-                del self._spawned_clouds[i]
         
         # Clean up
         if self._camera_view is not None:
@@ -901,12 +859,6 @@ class DualViewer:
         if self._accumulator_view is not None:
             self._accumulator_view.destroy_window()
             self._accumulated_clouds.clear()
-        
-        # Clean up any remaining spawned windows
-        for spawned_vis in self._spawned_windows:
-            spawned_vis.destroy_window()
-        self._spawned_windows.clear()
-        self._spawned_clouds.clear()
     
     def _print_controls(self):
         """Print keyboard controls to console."""
@@ -927,7 +879,7 @@ class DualViewer:
             for key in sorted(self._toggle_states.keys()):
                 label = key_labels.get(key, key.lower())
                 print(f"    [{key}] Toggle {label} visibility")
-            print(f"    [SPACE] Raycast at 4x resolution to new window")
+            print(f"    [SPACE] Take snapshot (4x resolution, added to accumulator)")
             print(f"    [R] TEASER++ registration on accumulated snapshots")
         
         print("-" * 60)
