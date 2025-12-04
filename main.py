@@ -91,6 +91,9 @@ def main():
         up_hint=VIEWPORT_CAMERA_UP
     )
     
+    # Register camera geometries for syncing with camera view
+    viewer.set_camera_geometries(camera_geoms, frustum_scale=0.02, marker_scale=0.015)
+    
     # Camera view: scene from raycasting camera's perspective
     viewer.set_camera_view(
         camera=camera,

@@ -16,6 +16,7 @@ from config import (
     CAMERA_VIEW_SCALE,
     POINT_SIZE, LINE_WIDTH, CAMERA_VIEW_POINT_SIZE
 )
+from visualization.camera_geometry import create_camera_frustum, create_camera_marker
 
 
 class DualViewer:
@@ -41,6 +42,13 @@ class DualViewer:
         self._camera_view: Optional[o3d.visualization.Visualizer] = None
         self._toggle_states: Dict[str, bool] = {}
         self._toggle_geometries: Dict[str, List] = {}
+        
+        # Camera sync state
+        self._raycasting_camera: Optional[PinholeCamera] = None
+        self._camera_geometries: List[o3d.geometry.Geometry3D] = []
+        self._last_camera_extrinsic: Optional[np.ndarray] = None
+        self._frustum_scale: float = 0.02
+        self._marker_scale: float = 0.015
     
     def set_main_view(
         self,
@@ -141,6 +149,27 @@ class DualViewer:
         
         self._main_view.register_key_callback(key_code, make_callback(group_name, geometries))
     
+    def set_camera_geometries(
+        self,
+        geometries: List[o3d.geometry.Geometry3D],
+        frustum_scale: float = 0.02,
+        marker_scale: float = 0.015
+    ):
+        """
+        Register camera geometries for syncing with camera view.
+        
+        When the camera moves in the camera view, these geometries will be
+        updated to reflect the new camera pose.
+        
+        Args:
+            geometries: List of camera geometries (frustum + marker)
+            frustum_scale: Scale used for frustum creation
+            marker_scale: Scale used for marker creation
+        """
+        self._camera_geometries = geometries
+        self._frustum_scale = frustum_scale
+        self._marker_scale = marker_scale
+    
     def set_camera_view(
         self,
         camera: PinholeCamera,
@@ -184,6 +213,102 @@ class DualViewer:
         render_opt = self._camera_view.get_render_option()
         render_opt.background_color = np.array(BACKGROUND_COLOR)
         render_opt.point_size = CAMERA_VIEW_POINT_SIZE
+        
+        # Store camera for syncing
+        self._raycasting_camera = camera
+        self._last_camera_extrinsic = camera.extrinsic_for_viewport
+    
+    def _extract_camera_pose_from_view(self) -> Optional[tuple]:
+        """
+        Extract camera position, look_at, and up from the camera view's current pose.
+        
+        Returns:
+            Tuple of (position, look_at, up) or None if extraction fails
+        """
+        if self._camera_view is None:
+            return None
+        
+        try:
+            ctr = self._camera_view.get_view_control()
+            params = ctr.convert_to_pinhole_camera_parameters()
+            extrinsic = params.extrinsic
+            
+            # Check if extrinsic has changed (with tolerance)
+            if self._last_camera_extrinsic is not None:
+                if np.allclose(extrinsic, self._last_camera_extrinsic, atol=1e-6):
+                    return None  # No change
+            
+            self._last_camera_extrinsic = extrinsic.copy()
+            
+            # Extract rotation and translation from extrinsic (world-to-camera)
+            R = extrinsic[:3, :3]
+            t = extrinsic[:3, 3]
+            
+            # Camera position in world coords: -R^T @ t
+            position = -R.T @ t
+            
+            # Camera axes from rotation matrix rows (OpenGL convention: -Z is forward)
+            right = R[0, :]
+            up = R[1, :]
+            backward = R[2, :]  # Camera looks down -Z
+            look_dir = -backward
+            
+            # Compute look_at point (1 unit in front of camera)
+            look_at = position + look_dir
+            
+            return position, look_at, up
+            
+        except Exception as e:
+            return None
+    
+    def _update_camera_geometries(self, position: np.ndarray, look_at: np.ndarray, up: np.ndarray):
+        """
+        Update the camera placeholder geometries to match a new camera pose.
+        
+        Args:
+            position: New camera position
+            look_at: New look-at point
+            up: New up direction
+        """
+        if not self._camera_geometries or self._main_view is None:
+            return
+        
+        # Check if camera geometries are currently visible
+        camera_visible = self._toggle_states.get('C', True)
+        
+        # Create a temporary camera with the new pose
+        temp_camera = PinholeCamera(
+            position=position,
+            look_at=look_at,
+            resolution=self._raycasting_camera.resolution,
+            fov_degrees=self._raycasting_camera.fov_degrees,
+            up_hint=up
+        )
+        
+        # Create new geometries
+        new_frustum = create_camera_frustum(temp_camera, self._frustum_scale)
+        new_markers = create_camera_marker(temp_camera, self._marker_scale)
+        
+        # Remove old geometries (only if visible)
+        if camera_visible:
+            for geom in self._camera_geometries:
+                self._main_view.remove_geometry(geom, reset_bounding_box=False)
+        
+        # Update stored geometries
+        # Assuming order is: frustum, sphere, line
+        if len(self._camera_geometries) >= 3:
+            self._camera_geometries[0] = new_frustum
+            self._camera_geometries[1] = new_markers[0]  # sphere
+            self._camera_geometries[2] = new_markers[1]  # line
+        
+        # Add new geometries (only if visible)
+        if camera_visible:
+            for geom in self._camera_geometries:
+                self._main_view.add_geometry(geom, reset_bounding_box=False)
+        
+        # Update toggle group reference
+        if 'C' in self._toggle_geometries:
+            self._toggle_geometries['C'] = self._camera_geometries
     
     def run(self):
         """
@@ -205,6 +330,13 @@ class DualViewer:
                 if not self._camera_view.poll_events():
                     running = False
                 self._camera_view.update_renderer()
+                
+                # Sync camera geometries if camera moved
+                if self._camera_geometries and self._raycasting_camera is not None:
+                    pose = self._extract_camera_pose_from_view()
+                    if pose is not None:
+                        position, look_at, up = pose
+                        self._update_camera_geometries(position, look_at, up)
             
             # Update main view
             if self._main_view is not None:
