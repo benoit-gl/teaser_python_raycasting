@@ -12,6 +12,7 @@ Usage:
 """
 
 import os
+import tarfile
 import urllib.request
 import open3d as o3d
 
@@ -31,7 +32,9 @@ _MESH_SOURCES = {
         "default_scale": 0.15,
     },
     "bunny": {
-        "filename": "bun_zipper_res3.ply",
+        "url": "http://graphics.stanford.edu/pub/3Dscanrep/bunny.tar.gz",
+        "archive": "bunny.tar.gz",
+        "filename": "bunny/reconstruction/bun_zipper_res3.ply",
         "default_scale": 0.15,
     },
 }
@@ -142,11 +145,26 @@ def load_teapot(scale: float = None, center: bool = True) -> o3d.geometry.Triang
     return mesh
 
 
+def _extract_from_tarball(archive_path: str, member_path: str, output_dir: str) -> str:
+    """Extract a specific file from a tar.gz archive"""
+    print(f"Extracting {member_path} from archive...")
+    try:
+        with tarfile.open(archive_path, "r:gz") as tar:
+            # Extract the specific member
+            tar.extract(member_path, path=output_dir)
+            extracted_path = os.path.join(output_dir, member_path)
+            print(f"  Extracted to: {extracted_path}")
+            return extracted_path
+    except Exception as e:
+        print(f"  Extraction failed: {e}")
+        return None
+
+
 def load_bunny(scale: float = None, center: bool = True) -> o3d.geometry.TriangleMesh:
     """
     Load the Stanford bunny mesh
     
-    Looks for the mesh in the example_data directory.
+    Downloads the mesh from Stanford's 3D Scanning Repository if not cached.
     
     Args:
         scale: Target scale (max extent). If None, uses default (0.15)
@@ -157,24 +175,32 @@ def load_bunny(scale: float = None, center: bool = True) -> o3d.geometry.Triangl
     """
     config = _MESH_SOURCES["bunny"]
     mesh_path = os.path.join(_DATA_DIR, config["filename"])
+    archive_path = os.path.join(_DATA_DIR, config["archive"])
     target_scale = scale if scale is not None else config["default_scale"]
     
-    # Also check test data directory
-    alt_paths = [
-        mesh_path,
-        os.path.join(_SCRIPT_DIR, "..", "..", "test", "teaser", "data", "bunny.pcd"),
-    ]
+    # Download and extract if not present
+    if not os.path.exists(mesh_path):
+        _ensure_data_dir()
+        
+        # Download the archive if needed
+        if not os.path.exists(archive_path):
+            if not _download_file(config["url"], archive_path):
+                print("Download failed, using fallback...")
+                mesh = _create_fallback_mesh()
+                return _normalize_mesh(mesh, target_scale) if center else mesh
+        
+        # Extract the PLY file from the archive
+        extracted = _extract_from_tarball(archive_path, config["filename"], _DATA_DIR)
+        if extracted is None:
+            print("Extraction failed, using fallback...")
+            mesh = _create_fallback_mesh()
+            return _normalize_mesh(mesh, target_scale) if center else mesh
     
-    mesh = None
-    for path in alt_paths:
-        abs_path = os.path.abspath(path)
-        if os.path.exists(abs_path):
-            print(f"Loading bunny from: {abs_path}")
-            mesh = _load_mesh_file(abs_path)
-            break
+    print(f"Loading bunny from: {mesh_path}")
+    mesh = _load_mesh_file(mesh_path)
     
-    if mesh is None or not mesh.has_triangles():
-        print("Bunny mesh not found, using fallback...")
+    if not mesh.has_triangles():
+        print("Warning: Mesh has no triangles, using fallback...")
         mesh = _create_fallback_mesh()
     
     mesh.compute_vertex_normals()

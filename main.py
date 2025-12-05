@@ -1,11 +1,12 @@
 """
-Teapot Point Cloud Generation via Ray Casting
+Point Cloud Generation via Ray Casting
 
 This example demonstrates:
-1. Loading the Utah teapot mesh
+1. Loading 3D meshes (teapot, bunny) with carousel switching
 2. Generating a point cloud by casting rays from a virtual camera
 3. Visualizing the result with dual windows (external view + camera view)
 4. Toggle visibility of source mesh and virtual camera (press 'M' for mesh, 'C' for camera)
+5. Switch between models with 'N' (next model)
 
 This will later integrate with TEASER++ for point cloud registration.
 """
@@ -18,7 +19,7 @@ from config import (
     RAYCASTING_CAMERA_POSITION, RAYCASTING_CAMERA_TARGET, RAYCASTING_CAMERA_UP,
     VIEWPORT_CAMERA_POSITION, VIEWPORT_CAMERA_TARGET, VIEWPORT_CAMERA_UP
 )
-from geometry_data import load_teapot
+from geometry_data import load_teapot, load_bunny
 from camera import PinholeCamera
 from raycasting import MeshRaycaster
 from visualization import create_camera_geometries, DualViewer
@@ -26,24 +27,41 @@ from visualization import create_camera_geometries, DualViewer
 
 def main():
     print("=" * 60)
-    print("  TEAPOT RAY CASTING - Point Cloud Generation")
+    print("  RAY CASTING - Point Cloud Generation")
     print("=" * 60)
     
     # -------------------------------------------------------------------------
-    # 1. Load mesh
+    # 1. Load meshes (carousel of models)
     # -------------------------------------------------------------------------
-    print("\n[1/4] Loading Utah Teapot mesh...")
-    teapot_mesh = load_teapot()
-    teapot_mesh.paint_uniform_color(MESH_COLOR)
-    print(f"  Mesh vertices: {len(teapot_mesh.vertices)}")
-    print(f"  Mesh triangles: {len(teapot_mesh.triangles)}")
+    print("\n[1/4] Loading meshes...")
+    
+    # Define available models as (name, loader_function) pairs
+    model_loaders = [
+        ("Utah Teapot", load_teapot),
+        ("Stanford Bunny", load_bunny),
+    ]
+    
+    # Load all models
+    models = []
+    for name, loader in model_loaders:
+        print(f"  Loading {name}...")
+        mesh = loader()
+        mesh.paint_uniform_color(MESH_COLOR)
+        models.append((name, mesh))
+        print(f"    Vertices: {len(mesh.vertices)}, Triangles: {len(mesh.triangles)}")
+    
+    print(f"  Loaded {len(models)} models (press 'N' to cycle)")
+    
+    # Start with the first model
+    current_name, current_mesh = models[0]
+    print(f"  Current model: {current_name}")
     
     # -------------------------------------------------------------------------
     # 2. Create camera and raycaster
     # -------------------------------------------------------------------------
     print("\n[2/4] Setting up camera...")
     
-    raycaster = MeshRaycaster(teapot_mesh)
+    raycaster = MeshRaycaster(current_mesh)
     resolution = int(np.ceil(np.sqrt(DEFAULT_NUM_RAYS)))
     
     # Create raycasting camera from config
@@ -77,16 +95,16 @@ def main():
     # Set up dual viewer
     viewer = DualViewer()
     
-    # Main view: all geometries with toggles
-    all_geometries = [point_cloud, teapot_mesh] + camera_geoms
+    # Main view: all geometries with toggles (start with current mesh only)
+    all_geometries = [point_cloud, current_mesh] + camera_geoms
     viewer.set_main_view(
         geometries=all_geometries,
         toggles={
-            'M': [teapot_mesh],
+            'M': [current_mesh],
             'C': camera_geoms,
             'P': [point_cloud]
         },
-        title="Teapot Ray Casting - Main View",
+        title="Ray Casting - Main View",
         camera_position=VIEWPORT_CAMERA_POSITION,
         look_at=VIEWPORT_CAMERA_TARGET,
         up_hint=VIEWPORT_CAMERA_UP
@@ -98,10 +116,13 @@ def main():
     # Register raycaster for live point cloud updates
     viewer.set_raycaster(raycaster, point_cloud)
     
+    # Register model carousel (enables 'N' key to cycle through models)
+    viewer.set_model_carousel(models, current_index=0)
+    
     # Camera view: scene from raycasting camera's perspective
     viewer.set_camera_view(
         camera=camera,
-        geometries=[teapot_mesh, point_cloud],
+        geometries=[current_mesh, point_cloud],
         title="Raycasting Camera View"
     )
     

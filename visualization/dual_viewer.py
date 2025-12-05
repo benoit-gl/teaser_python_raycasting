@@ -74,6 +74,10 @@ class DualViewer:
         
         # TEASER++ registration voxel size for FPFH features
         self._teaser_voxel_size: float = 0.01
+        
+        # Model carousel state
+        self._models: List[tuple] = []  # List of (name, mesh) tuples
+        self._current_model_index: int = 0
     
     def _get_current_preview_color(self) -> tuple:
         """Get the color that will be used for the next spawn (and shown in live preview)."""
@@ -402,6 +406,110 @@ class DualViewer:
         # Apply the initial preview color
         point_cloud.paint_uniform_color(self._get_current_preview_color())
     
+    def set_model_carousel(
+        self,
+        models: List[tuple],
+        current_index: int = 0
+    ):
+        """
+        Register a carousel of models that can be cycled with 'N' key.
+        
+        Args:
+            models: List of (name, mesh) tuples
+            current_index: Starting index in the carousel
+        """
+        self._models = models
+        self._current_model_index = current_index
+        
+        # Set up 'N' key for next model
+        self._setup_model_switch_key()
+    
+    def _setup_model_switch_key(self):
+        """Register 'N' key callback to cycle through models."""
+        if self._main_view is None:
+            return
+        
+        N_KEY = ord('N')
+        
+        def switch_callback(vis):
+            self._switch_to_next_model()
+            return False
+        
+        self._main_view.register_key_callback(N_KEY, switch_callback)
+    
+    def _switch_to_next_model(self):
+        """Switch to the next model in the carousel."""
+        if len(self._models) < 2:
+            print("[Model] No carousel configured or only one model available")
+            return
+        
+        # Get current and next model
+        old_index = self._current_model_index
+        new_index = (old_index + 1) % len(self._models)
+        
+        old_name, old_mesh = self._models[old_index]
+        new_name, new_mesh = self._models[new_index]
+        
+        self._current_model_index = new_index
+        
+        # Check if mesh is currently visible
+        mesh_visible = self._toggle_states.get('M', True)
+        
+        # Update main view: remove old mesh, add new mesh
+        if self._main_view is not None:
+            if mesh_visible:
+                self._main_view.remove_geometry(old_mesh, reset_bounding_box=False)
+                self._main_view.add_geometry(new_mesh, reset_bounding_box=False)
+        
+        # Update toggle geometry reference
+        if 'M' in self._toggle_geometries:
+            self._toggle_geometries['M'] = [new_mesh]
+        
+        # Update camera view: remove old mesh, add new mesh
+        if self._camera_view is not None:
+            self._camera_view.remove_geometry(old_mesh, reset_bounding_box=False)
+            self._camera_view.add_geometry(new_mesh, reset_bounding_box=False)
+        
+        # Create new raycaster for the new mesh
+        new_raycaster = MeshRaycaster(new_mesh)
+        self._raycaster = new_raycaster
+        
+        # Re-raycast point cloud from current camera pose
+        if self._raycasting_camera is not None and self._point_cloud is not None:
+            # Get current camera pose
+            pose = self._extract_camera_pose_from_view(check_changed=False)
+            if pose is not None:
+                position, look_at, up = pose
+            else:
+                position = self._raycasting_camera.position
+                look_at = self._raycasting_camera.look_at
+                up = self._raycasting_camera.up
+            
+            # Create camera with current pose
+            temp_camera = PinholeCamera(
+                position=position,
+                look_at=look_at,
+                resolution=self._raycasting_camera.resolution,
+                fov_degrees=self._raycasting_camera.fov_degrees,
+                up_hint=up
+            )
+            
+            # Raycast from current position onto new mesh
+            hit_points, hit_normals = new_raycaster.cast_from_camera(temp_camera)
+            
+            if len(hit_points) > 0:
+                self._point_cloud.points = o3d.utility.Vector3dVector(hit_points)
+                self._point_cloud.normals = o3d.utility.Vector3dVector(hit_normals)
+                self._point_cloud.paint_uniform_color(self._get_current_preview_color())
+                
+                # Notify visualizers
+                if self._main_view is not None:
+                    self._main_view.update_geometry(self._point_cloud)
+                if self._camera_view is not None:
+                    self._camera_view.update_geometry(self._point_cloud)
+        
+        print(f"[Model] Switched: {old_name} -> {new_name} ({new_index + 1}/{len(self._models)})")
+
     def set_camera_view(
         self,
         camera: PinholeCamera,
@@ -879,6 +987,11 @@ class DualViewer:
             for key in sorted(self._toggle_states.keys()):
                 label = key_labels.get(key, key.lower())
                 print(f"    [{key}] Toggle {label} visibility")
+            if len(self._models) > 1:
+                model_names = [name for name, _ in self._models]
+                current_name = self._models[self._current_model_index][0]
+                print(f"    [N] Next model (current: {current_name})")
+                print(f"        Available: {', '.join(model_names)}")
             print(f"    [SPACE] Take snapshot (4x resolution, added to accumulator)")
             print(f"    [R] TEASER++ registration on accumulated snapshots")
         
