@@ -5,10 +5,11 @@ This example demonstrates:
 1. Loading 3D meshes (teapot, bunny) with carousel switching
 2. Generating a point cloud by casting rays from a virtual camera
 3. Visualizing the result with dual windows (external view + camera view)
-4. Toggle visibility of source mesh and virtual camera (press 'M' for mesh, 'C' for camera)
-5. Switch between models with 'N' (next model)
+4. Toggle visibility of source mesh and virtual camera (press 'M' for mesh, 'C' for camera, 'V' for points)
+5. Switch between models with 'F' (forward to next model)
+6. Take snapshots with SPACE and run TEASER++ registration with 'G'
 
-This will later integrate with TEASER++ for point cloud registration.
+Key bindings avoid conflicts with Open3D defaults (R=reset view, N=normals, P=screenshot).
 """
 
 import numpy as np
@@ -50,7 +51,7 @@ def main():
         models.append((name, mesh))
         print(f"    Vertices: {len(mesh.vertices)}, Triangles: {len(mesh.triangles)}")
     
-    print(f"  Loaded {len(models)} models (press 'N' to cycle)")
+    print(f"  Loaded {len(models)} models (press 'F' to cycle)")
     
     # Start with the first model
     current_name, current_mesh = models[0]
@@ -102,7 +103,7 @@ def main():
         toggles={
             'M': [current_mesh],
             'C': camera_geoms,
-            'P': [point_cloud]
+            'V': [point_cloud]  # V for Visibility (avoids conflict with Open3D's P=screenshot)
         },
         title="Ray Casting - Main View",
         camera_position=VIEWPORT_CAMERA_POSITION,

@@ -42,9 +42,10 @@ class DualViewer:
     
     def __init__(self):
         self._main_view: Optional[o3d.visualization.VisualizerWithKeyCallback] = None
-        self._camera_view: Optional[o3d.visualization.Visualizer] = None
+        self._camera_view: Optional[o3d.visualization.VisualizerWithKeyCallback] = None
         self._toggle_states: Dict[str, bool] = {}
         self._toggle_geometries: Dict[str, List] = {}
+        self._quit_requested: bool = False
         
         # Camera sync state
         self._raycasting_camera: Optional[PinholeCamera] = None
@@ -58,7 +59,7 @@ class DualViewer:
         self._point_cloud: Optional[o3d.geometry.PointCloud] = None
         
         # Accumulator view - shows all snapshots overlapping
-        self._accumulator_view: Optional[o3d.visualization.Visualizer] = None
+        self._accumulator_view: Optional[o3d.visualization.VisualizerWithKeyCallback] = None
         self._accumulated_clouds: List[o3d.geometry.PointCloud] = []
         self._spawn_counter: int = 0
         
@@ -222,16 +223,13 @@ class DualViewer:
         if camera_position is not None and look_at is not None:
             self._set_viewport_camera(camera_position, look_at, width, height, up_hint)
         
-        # Set up toggles
+        # Store toggle configuration (will be registered globally on all windows)
         if toggles:
             for key, geom_list in toggles.items():
                 self._setup_toggle(key, geom_list)
         
-        # Set up spacebar to spawn point cloud windows
-        self._setup_spacebar_spawn()
-        
-        # Set up 'R' key for TEASER++ registration
-        self._setup_registration_key()
+        # Register all global key callbacks on main view
+        self._register_global_callbacks(self._main_view)
     
     def _set_viewport_camera(
         self,
@@ -256,40 +254,10 @@ class DualViewer:
         ctr.set_up(up)
     
     def _setup_toggle(self, key: str, geometries: List[o3d.geometry.Geometry3D]):
-        """Register a keyboard toggle for a group of geometries."""
-        key_code = ord(key.upper())
+        """Store toggle configuration (actual registration happens in _register_global_callbacks)."""
         group_name = key.upper()
-        
         self._toggle_states[group_name] = True
         self._toggle_geometries[group_name] = geometries
-        
-        def make_callback(name, geom_list):
-            def callback(vis):
-                self._toggle_states[name] = not self._toggle_states[name]
-                visible = self._toggle_states[name]
-                
-                for geom in geom_list:
-                    if visible:
-                        vis.add_geometry(geom, reset_bounding_box=False)
-                    else:
-                        vis.remove_geometry(geom, reset_bounding_box=False)
-                
-                vis.update_renderer()
-                print(f"[Toggle] {name}: {'ON' if visible else 'OFF'}")
-                return False
-            return callback
-        
-        self._main_view.register_key_callback(key_code, make_callback(group_name, geometries))
-    
-    def _setup_spacebar_spawn(self):
-        """Register spacebar callback to spawn a new window with high-res raycasted point cloud."""
-        SPACEBAR_KEY = 32  # ASCII code for spacebar
-        
-        def spawn_callback(vis):
-            self._spawn_point_cloud_window()
-            return False
-        
-        self._main_view.register_key_callback(SPACEBAR_KEY, spawn_callback)
     
     def _spawn_point_cloud_window(self):
         """Re-raycast at 4x resolution and open in a new viewport window."""
@@ -420,22 +388,7 @@ class DualViewer:
         """
         self._models = models
         self._current_model_index = current_index
-        
-        # Set up 'N' key for next model
-        self._setup_model_switch_key()
-    
-    def _setup_model_switch_key(self):
-        """Register 'N' key callback to cycle through models."""
-        if self._main_view is None:
-            return
-        
-        N_KEY = ord('N')
-        
-        def switch_callback(vis):
-            self._switch_to_next_model()
-            return False
-        
-        self._main_view.register_key_callback(N_KEY, switch_callback)
+        # Note: F key for model switching is registered via _register_global_callbacks
     
     def _switch_to_next_model(self):
         """Switch to the next model in the carousel."""
@@ -529,7 +482,8 @@ class DualViewer:
         # Create scaled camera for larger window
         scaled_camera = camera.scaled(scale)
         
-        self._camera_view = o3d.visualization.Visualizer()
+        # Use VisualizerWithKeyCallback to enable shared key bindings
+        self._camera_view = o3d.visualization.VisualizerWithKeyCallback()
         self._camera_view.create_window(
             window_name=title,
             width=scaled_camera.width,
@@ -557,6 +511,9 @@ class DualViewer:
         # Store camera for syncing
         self._raycasting_camera = camera
         self._last_camera_extrinsic = camera.extrinsic_for_viewport
+        
+        # Register global key callbacks (SPACE, F, G work in all windows)
+        self._register_global_callbacks(self._camera_view)
     
     def _extract_camera_pose_from_view(self, check_changed: bool = True) -> Optional[tuple]:
         """
@@ -694,7 +651,8 @@ class DualViewer:
     
     def _create_accumulator_view(self):
         """Create the accumulator viewport that shows all snapshots overlapping."""
-        self._accumulator_view = o3d.visualization.Visualizer()
+        # Use VisualizerWithKeyCallback to enable shared key bindings
+        self._accumulator_view = o3d.visualization.VisualizerWithKeyCallback()
         self._accumulator_view.create_window(
             window_name="Accumulated Snapshots",
             width=MAIN_WINDOW_WIDTH,
@@ -705,6 +663,9 @@ class DualViewer:
         render_opt = self._accumulator_view.get_render_option()
         render_opt.background_color = np.array(BACKGROUND_COLOR)
         render_opt.point_size = POINT_SIZE / 2
+        
+        # Register global key callbacks (SPACE, F, G work in all windows)
+        self._register_global_callbacks(self._accumulator_view)
         
         print("[Accumulator] Viewport created - snapshots will appear here")
     
@@ -903,15 +864,69 @@ class DualViewer:
         print(f"[TEASER++] Registration complete! Check 'Accumulated Snapshots' window.")
         print("=" * 60)
     
-    def _setup_registration_key(self):
-        """Register 'R' key callback to perform TEASER++ registration."""
-        R_KEY = ord('R')
+    def _register_global_callbacks(self, vis: o3d.visualization.VisualizerWithKeyCallback):
+        """
+        Register global key callbacks that work in any window.
         
-        def registration_callback(vis):
+        All custom callbacks are registered on every visualizer window so the user
+        can trigger them from whichever window has focus. Toggle keys (C, M, V)
+        affect Main View geometries regardless of which window catches the keypress.
+        
+        Args:
+            vis: The visualizer to register callbacks on
+        """
+        SPACEBAR_KEY = 32
+        Q_KEY = ord('Q')
+        F_KEY = ord('F')
+        G_KEY = ord('G')
+        
+        # Quit callback - closes all windows gracefully
+        def quit_callback(v):
+            print("[Quit] Closing all windows...")
+            self._quit_requested = True
+            return False
+        
+        # Action callbacks
+        def spawn_callback(v):
+            self._spawn_point_cloud_window()
+            return False
+        
+        def switch_callback(v):
+            self._switch_to_next_model()
+            return False
+        
+        def registration_callback(v):
             self._perform_teaser_registration()
             return False
         
-        self._main_view.register_key_callback(R_KEY, registration_callback)
+        vis.register_key_callback(Q_KEY, quit_callback)
+        vis.register_key_callback(SPACEBAR_KEY, spawn_callback)
+        vis.register_key_callback(F_KEY, switch_callback)
+        vis.register_key_callback(G_KEY, registration_callback)
+        
+        # Toggle callbacks - always operate on main view geometries
+        for key, geom_list in self._toggle_geometries.items():
+            key_code = ord(key.upper())
+            
+            def make_toggle_callback(name, geometries):
+                def callback(v):
+                    if self._main_view is None:
+                        return False
+                    self._toggle_states[name] = not self._toggle_states[name]
+                    visible = self._toggle_states[name]
+                    
+                    for geom in geometries:
+                        if visible:
+                            self._main_view.add_geometry(geom, reset_bounding_box=False)
+                        else:
+                            self._main_view.remove_geometry(geom, reset_bounding_box=False)
+                    
+                    self._main_view.update_renderer()
+                    print(f"[Toggle] {name}: {'ON' if visible else 'OFF'}")
+                    return False
+                return callback
+            
+            vis.register_key_callback(key_code, make_toggle_callback(key, geom_list))
     
     def run(self):
         """
@@ -930,7 +945,7 @@ class DualViewer:
         self._print_controls()
         
         running = True
-        while running:
+        while running and not self._quit_requested:
             # Update camera view
             if self._camera_view is not None:
                 if not self._camera_view.poll_events():
@@ -980,22 +995,29 @@ class DualViewer:
             print("    2. Main View - external view of the scene")
             print("    3. Accumulated Snapshots - all snapshots overlapping (centered+aligned)")
         
+        print("-" * 60)
+        print("  Controls (work in any window):")
+        
+        # Toggle controls (affect Main View)
         if self._toggle_states:
-            print("-" * 60)
-            print("  Main View Controls:")
-            key_labels = {'C': 'camera', 'M': 'mesh', 'P': 'point cloud'}
+            key_labels = {'C': 'camera', 'M': 'mesh', 'V': 'point cloud'}
             for key in sorted(self._toggle_states.keys()):
                 label = key_labels.get(key, key.lower())
-                print(f"    [{key}] Toggle {label} visibility")
-            if len(self._models) > 1:
-                model_names = [name for name, _ in self._models]
-                current_name = self._models[self._current_model_index][0]
-                print(f"    [N] Next model (current: {current_name})")
-                print(f"        Available: {', '.join(model_names)}")
-            print(f"    [SPACE] Take snapshot (4x resolution, added to accumulator)")
-            print(f"    [R] TEASER++ registration on accumulated snapshots")
+                print(f"    [{key}] Toggle {label} visibility (Main View)")
         
+        # Model switching
+        if len(self._models) > 1:
+            model_names = [name for name, _ in self._models]
+            current_name = self._models[self._current_model_index][0]
+            print(f"    [F] Forward to next model (current: {current_name})")
+            print(f"        Available: {', '.join(model_names)}")
+        
+        # Snapshot and registration
+        print(f"    [SPACE] Take snapshot (4x resolution, added to accumulator)")
+        print(f"    [G] Global registration (TEASER++) on accumulated snapshots")
+        
+        # Quit
         print("-" * 60)
-        print("  Close either window to exit")
+        print(f"    [Q] Quit (closes all windows)")
         print("=" * 60)
 
