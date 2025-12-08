@@ -60,7 +60,12 @@ class DualViewer:
         
         # Accumulator view - shows all snapshots overlapping
         self._accumulator_view: Optional[o3d.visualization.VisualizerWithKeyCallback] = None
-        self._accumulated_clouds: List[o3d.geometry.PointCloud] = []
+        # Original clouds stored in camera local frame (immutable after creation)
+        self._original_clouds: List[o3d.geometry.PointCloud] = []
+        # Display clouds (transformed versions shown in visualizer)
+        self._display_clouds: List[o3d.geometry.PointCloud] = []
+        # Transformation matrices: T[i] transforms cloud i to reference frame (identity for i=0)
+        self._cloud_transforms: List[np.ndarray] = []
         self._spawn_counter: int = 0
         
         # Color cycle for snapshot point clouds (skip blue - invisible on dark background)
@@ -88,94 +93,94 @@ class DualViewer:
         """Get the name of the current preview color."""
         return self._color_names[self._spawn_counter % len(self._color_names)]
     
-    def _compute_alignment_transform(
-        self,
-        points: np.ndarray,
-        camera_direction: np.ndarray
-    ) -> tuple:
-        """
-        Compute transformation to center point cloud and align camera direction with Z axis.
-        
-        This transforms the snapshot data so that:
-        1. The centroid of the point cloud is at the origin
-        2. The camera look direction is aligned with the +Z axis
-        
-        This makes patches roughly centered at the XY plane origin.
-        
-        Args:
-            points: Nx3 array of point coordinates
-            camera_direction: The camera's look direction vector (unnormalized ok)
-            
-        Returns:
-            Tuple of (rotation_matrix, centroid) for applying to points and normals
-        """
-        # 1. Compute centroid for translation
-        centroid = np.mean(points, axis=0)
-        
-        # 2. Compute rotation to align camera direction with Z axis
-        cam_dir = camera_direction / np.linalg.norm(camera_direction)
-        z_axis = np.array([0.0, 0.0, 1.0])
-        
-        # Compute rotation axis (cross product) and angle
-        rotation_axis = np.cross(cam_dir, z_axis)
-        axis_norm = np.linalg.norm(rotation_axis)
-        
-        if axis_norm < 1e-6:
-            # Vectors are already aligned (or opposite)
-            if np.dot(cam_dir, z_axis) > 0:
-                # Already aligned with Z
-                R = np.eye(3)
-            else:
-                # Opposite direction, rotate 180 degrees around X axis
-                R = np.array([
-                    [1, 0, 0],
-                    [0, -1, 0],
-                    [0, 0, -1]
-                ], dtype=np.float64)
-        else:
-            rotation_axis = rotation_axis / axis_norm
-            cos_angle = np.dot(cam_dir, z_axis)
-            sin_angle = axis_norm
-            
-            # Rodrigues' rotation formula: R = I + sin(θ)*K + (1-cos(θ))*K²
-            # where K is the skew-symmetric matrix of the rotation axis
-            K = np.array([
-                [0, -rotation_axis[2], rotation_axis[1]],
-                [rotation_axis[2], 0, -rotation_axis[0]],
-                [-rotation_axis[1], rotation_axis[0], 0]
-            ])
-            
-            R = np.eye(3) + sin_angle * K + (1 - cos_angle) * (K @ K)
-        
-        return R, centroid
-    
-    def _apply_alignment_transform(
+    def _transform_to_camera_frame(
         self,
         points: np.ndarray,
         normals: np.ndarray,
-        R: np.ndarray,
-        centroid: np.ndarray
+        camera: PinholeCamera
     ) -> tuple:
         """
-        Apply alignment transformation to points and normals.
+        Transform points and normals from world frame to camera local frame.
+        
+        In the camera local frame:
+        - Camera is at the origin
+        - Camera looks along +Z axis (raycasting convention)
+        - Camera up is +Y axis
+        - Camera right is +X axis
         
         Args:
-            points: Nx3 array of point coordinates
-            normals: Nx3 array of normal vectors
-            R: 3x3 rotation matrix
-            centroid: 3D centroid to subtract before rotation
+            points: Nx3 array of point coordinates in world frame
+            normals: Nx3 array of normal vectors in world frame
+            camera: PinholeCamera whose frame to transform into
             
         Returns:
-            Tuple of (transformed_points, transformed_normals)
+            Tuple of (transformed_points, transformed_normals) in camera frame
         """
-        # Center then rotate points
-        centered_points = points - centroid
-        transformed_points = centered_points @ R.T
+        # Get world-to-camera transform (4x4 matrix)
+        extrinsic = camera.extrinsic_for_raycasting
+        R = extrinsic[:3, :3]
+        t = extrinsic[:3, 3]
+        
+        # Transform points: p_cam = R @ p_world + t
+        transformed_points = (R @ points.T).T + t
         
         # Normals are direction vectors: only rotate, don't translate
-        transformed_normals = normals @ R.T
+        transformed_normals = (R @ normals.T).T
         
         return transformed_points, transformed_normals
+    
+    def _apply_transform_to_cloud(
+        self,
+        original_cloud: o3d.geometry.PointCloud,
+        transform: np.ndarray
+    ) -> o3d.geometry.PointCloud:
+        """
+        Apply a 4x4 transformation matrix to create a transformed copy of a point cloud.
+        
+        Args:
+            original_cloud: Source point cloud (not modified)
+            transform: 4x4 transformation matrix
+            
+        Returns:
+            New point cloud with transformed points and normals
+        """
+        result = o3d.geometry.PointCloud(original_cloud)
+        result.transform(transform)
+        return result
+    
+    def _update_display_cloud(self, index: int):
+        """
+        Update a display cloud from its original + transformation matrix.
+        
+        Args:
+            index: Index of the cloud to update
+        """
+        if index >= len(self._original_clouds):
+            return
+        
+        original = self._original_clouds[index]
+        transform = self._cloud_transforms[index]
+        display = self._display_clouds[index]
+        
+        # Get transformed points and normals
+        points = np.asarray(original.points)
+        normals = np.asarray(original.normals)
+        colors = np.asarray(original.colors)
+        
+        # Apply transformation
+        R = transform[:3, :3]
+        t = transform[:3, 3]
+        transformed_points = (R @ points.T).T + t
+        transformed_normals = (R @ normals.T).T
+        
+        # Update display cloud
+        display.points = o3d.utility.Vector3dVector(transformed_points)
+        display.normals = o3d.utility.Vector3dVector(transformed_normals)
+        display.colors = o3d.utility.Vector3dVector(colors)
+        
+        # Notify visualizer
+        if self._accumulator_view is not None:
+            self._accumulator_view.update_geometry(display)
     
     def set_main_view(
         self,
@@ -260,7 +265,7 @@ class DualViewer:
         self._toggle_geometries[group_name] = geometries
     
     def _spawn_point_cloud_window(self):
-        """Re-raycast at 4x resolution and open in a new viewport window."""
+        """Re-raycast at 4x resolution and add to accumulator."""
         if self._raycaster is None or self._raycasting_camera is None:
             print("[Spawn] No raycaster or camera available")
             return
@@ -297,32 +302,31 @@ class DualViewer:
             print("[Spawn] No hits from raycasting")
             return
         
-        # Apply alignment transform: center at origin, align camera direction with Z axis
-        camera_direction = np.array(look_at) - np.array(position)
-        R, centroid = self._compute_alignment_transform(hit_points, camera_direction)
-        transformed_points, transformed_normals = self._apply_alignment_transform(
-            hit_points, hit_normals, R, centroid
+        # Transform points to camera local frame
+        # In camera frame: camera at origin, looking along +Z, up is +Y
+        local_points, local_normals = self._transform_to_camera_frame(
+            hit_points, hit_normals, highres_camera
         )
         
-        print(f"[Spawn] Applied alignment transform: centroid={centroid}, camera direction aligned to Z axis")
+        print(f"[Spawn] Points stored in camera local frame (camera at origin, +Z forward)")
         
-        # Create point cloud with transformed data
-        highres_cloud = o3d.geometry.PointCloud()
-        highres_cloud.points = o3d.utility.Vector3dVector(transformed_points)
-        highres_cloud.normals = o3d.utility.Vector3dVector(transformed_normals)
+        # Create point cloud with data in camera local frame (this is the immutable original)
+        original_cloud = o3d.geometry.PointCloud()
+        original_cloud.points = o3d.utility.Vector3dVector(local_points)
+        original_cloud.normals = o3d.utility.Vector3dVector(local_normals)
         
-        # Apply cycled color (same as current preview)
+        # Apply cycled color
         color = self._get_current_preview_color()
         color_name = self._get_current_color_name()
-        highres_cloud.paint_uniform_color(color)
+        original_cloud.paint_uniform_color(color)
         
         self._spawn_counter += 1
         
         # Add to accumulator view (shows all snapshots overlapping)
-        self._add_to_accumulator(highres_cloud)
+        self._add_to_accumulator(original_cloud)
         
         original_count = len(self._point_cloud.points) if self._point_cloud is not None else 0
-        print(f"[Snapshot] #{self._spawn_counter} ({color_name}): {len(highres_cloud.points)} points (original: {original_count}, ratio: {len(highres_cloud.points)/max(1, original_count):.1f}x)")
+        print(f"[Snapshot] #{self._spawn_counter} ({color_name}): {len(original_cloud.points)} points (original: {original_count}, ratio: {len(original_cloud.points)/max(1, original_count):.1f}x)")
         
         # Update live point cloud to show the NEW next color
         if self._point_cloud is not None:
@@ -670,25 +674,79 @@ class DualViewer:
         print("[Accumulator] Viewport created - snapshots will appear here")
     
     def _add_to_accumulator(self, point_cloud: o3d.geometry.PointCloud):
-        """Add a point cloud to the accumulator view."""
+        """
+        Add a point cloud to the accumulator view.
+        
+        Stores:
+        - Original cloud (immutable, in camera local frame)
+        - Display cloud (transformed copy shown in visualizer)
+        - Transformation matrix (initialized to identity)
+        """
         if self._accumulator_view is None:
             return
         
-        # Make a copy so the accumulator has its own reference
-        cloud_copy = o3d.geometry.PointCloud(point_cloud)
-        self._accumulated_clouds.append(cloud_copy)
+        # Store the original cloud (immutable)
+        original = o3d.geometry.PointCloud(point_cloud)
+        self._original_clouds.append(original)
         
-        # Add to visualizer
-        self._accumulator_view.add_geometry(cloud_copy, reset_bounding_box=False)
+        # Create display cloud (initially same as original, will be transformed)
+        display = o3d.geometry.PointCloud(point_cloud)
+        self._display_clouds.append(display)
+        
+        # Initialize transformation matrix to identity
+        transform = np.eye(4)
+        self._cloud_transforms.append(transform)
+        
+        # Add display cloud to visualizer
+        self._accumulator_view.add_geometry(display, reset_bounding_box=False)
         
         # On first addition, set up the view to orbit around the origin
-        if len(self._accumulated_clouds) == 1:
+        if len(self._original_clouds) == 1:
             self._accumulator_view.reset_view_point(True)
             # Set camera to orbit around origin (where all snapshots are centered)
             ctr = self._accumulator_view.get_view_control()
             ctr.set_lookat(np.array([0.0, 0.0, 0.0]))
         
-        print(f"[Accumulator] Added snapshot #{len(self._accumulated_clouds)} ({len(cloud_copy.points)} points)")
+        print(f"[Accumulator] Added snapshot #{len(self._original_clouds)} ({len(original.points)} points, transform=identity)")
+    
+    def _remove_last_snapshot(self):
+        """
+        Remove the last captured snapshot from the accumulator.
+        
+        Removes from:
+        - Original clouds list
+        - Display clouds list  
+        - Transformation matrices list
+        - Accumulator visualizer
+        """
+        if len(self._original_clouds) == 0:
+            print("[Delete] No snapshots to remove")
+            return
+        
+        # Get the display cloud to remove from visualizer
+        display_cloud = self._display_clouds[-1]
+        
+        # Remove from visualizer
+        if self._accumulator_view is not None:
+            self._accumulator_view.remove_geometry(display_cloud, reset_bounding_box=False)
+        
+        # Remove from all lists
+        removed_original = self._original_clouds.pop()
+        self._display_clouds.pop()
+        self._cloud_transforms.pop()
+        
+        # Decrement spawn counter to keep color cycle in sync
+        self._spawn_counter = max(0, self._spawn_counter - 1)
+        
+        # Update live preview color
+        if self._point_cloud is not None:
+            self._point_cloud.paint_uniform_color(self._get_current_preview_color())
+            if self._main_view is not None:
+                self._main_view.update_geometry(self._point_cloud)
+            if self._camera_view is not None:
+                self._camera_view.update_geometry(self._point_cloud)
+        
+        print(f"[Delete] Removed snapshot #{len(self._original_clouds) + 1} ({len(removed_original.points)} points), {len(self._original_clouds)} remaining")
     
     def _extract_fpfh_features(self, pcd: o3d.geometry.PointCloud, voxel_size: float) -> np.ndarray:
         """
@@ -773,44 +831,63 @@ class DualViewer:
         solver_params.rotation_cost_threshold = 1e-16
         return teaserpp_python.RobustRegistrationSolver(solver_params)
     
+    def _get_transformed_cloud(self, index: int) -> o3d.geometry.PointCloud:
+        """
+        Get a point cloud with current transformation applied (for registration).
+        
+        Args:
+            index: Index of the cloud
+            
+        Returns:
+            New point cloud with transformation applied
+        """
+        original = self._original_clouds[index]
+        transform = self._cloud_transforms[index]
+        
+        result = o3d.geometry.PointCloud(original)
+        result.transform(transform)
+        return result
+    
     def _perform_teaser_registration(self):
         """
         Perform TEASER++ registration on accumulated point cloud snapshots.
         
         Requires at least 2 snapshots. Registers all snapshots to the first one
-        and updates the accumulator view with the registered clouds.
+        by updating their transformation matrices. Original clouds remain unchanged.
+        
+        If called multiple times, transformation matrices are updated incrementally:
+        T_new = dT @ T_old, where dT is the incremental transform from TEASER++.
         """
-        if len(self._accumulated_clouds) < 2:
-            print(f"[TEASER++] Need at least 2 snapshots for registration (have {len(self._accumulated_clouds)})")
+        if len(self._original_clouds) < 2:
+            print(f"[TEASER++] Need at least 2 snapshots for registration (have {len(self._original_clouds)})")
             return
         
         print("=" * 60)
         print("  TEASER++ REGISTRATION")
         print("=" * 60)
-        print(f"[TEASER++] Registering {len(self._accumulated_clouds)} point cloud snapshots...")
+        print(f"[TEASER++] Registering {len(self._original_clouds)} point cloud snapshots...")
         
-        # Use the first cloud as reference
-        ref_cloud = self._accumulated_clouds[0]
         voxel_size = self._teaser_voxel_size
         
-        # Downsample reference cloud for feature extraction
-        ref_down = ref_cloud.voxel_down_sample(voxel_size=voxel_size)
+        # Use the first cloud (with its current transform) as reference
+        ref_transformed = self._get_transformed_cloud(0)
+        ref_down = ref_transformed.voxel_down_sample(voxel_size=voxel_size)
         ref_feats = self._extract_fpfh_features(ref_down, voxel_size)
         ref_xyz = np.asarray(ref_down.points).T  # 3xN format for TEASER++
         
-        print(f"[TEASER++] Reference cloud: {len(ref_cloud.points)} pts -> {len(ref_down.points)} after downsampling")
+        print(f"[TEASER++] Reference cloud: {len(self._original_clouds[0].points)} pts -> {len(ref_down.points)} after downsampling")
         
         # Register each subsequent cloud to the reference
-        for i in range(1, len(self._accumulated_clouds)):
-            src_cloud = self._accumulated_clouds[i]
-            original_color = np.asarray(src_cloud.colors)[0] if len(src_cloud.colors) > 0 else None
+        for i in range(1, len(self._original_clouds)):
+            original_color = np.asarray(self._original_clouds[i].colors)[0] if len(self._original_clouds[i].colors) > 0 else None
             
-            # Downsample source cloud
-            src_down = src_cloud.voxel_down_sample(voxel_size=voxel_size)
+            # Get source cloud with current transformation applied
+            src_transformed = self._get_transformed_cloud(i)
+            src_down = src_transformed.voxel_down_sample(voxel_size=voxel_size)
             src_feats = self._extract_fpfh_features(src_down, voxel_size)
             src_xyz = np.asarray(src_down.points).T  # 3xN format for TEASER++
             
-            print(f"[TEASER++] Cloud #{i+1}: {len(src_cloud.points)} pts -> {len(src_down.points)} after downsampling")
+            print(f"[TEASER++] Cloud #{i+1}: {len(self._original_clouds[i].points)} pts -> {len(src_down.points)} after downsampling")
             
             # Find correspondences using FPFH features
             corrs_ref, corrs_src = self._find_correspondences(ref_feats, src_feats, mutual_filter=True)
@@ -831,28 +908,28 @@ class DualViewer:
             solver.solve(src_corr, ref_corr)
             solution = solver.getSolution()
             
-            # Build transformation matrix
-            T = np.eye(4)
-            T[:3, :3] = solution.rotation
-            T[:3, 3] = solution.translation
+            # Build incremental transformation matrix
+            dT = np.eye(4)
+            dT[:3, :3] = solution.rotation
+            dT[:3, 3] = solution.translation
             
-            print(f"[TEASER++] Estimated transform for cloud #{i+1}:")
+            print(f"[TEASER++] Incremental transform for cloud #{i+1}:")
             print(f"           Rotation:\n{solution.rotation}")
             print(f"           Translation: {solution.translation}")
             
-            # Apply transformation to the original (non-downsampled) cloud
-            # Update in-place
-            src_cloud.transform(T)
+            # Update the transformation matrix: T_new = dT @ T_old
+            self._cloud_transforms[i] = dT @ self._cloud_transforms[i]
             
-            # Restore original color (transform may affect it)
+            # Update the display cloud from original + new transform
+            self._update_display_cloud(i)
+            
+            # Restore original color
             if original_color is not None:
-                src_cloud.paint_uniform_color(original_color)
+                self._display_clouds[i].paint_uniform_color(original_color)
+                if self._accumulator_view is not None:
+                    self._accumulator_view.update_geometry(self._display_clouds[i])
             
-            # Update the geometry in the accumulator view
-            if self._accumulator_view is not None:
-                self._accumulator_view.update_geometry(src_cloud)
-            
-            print(f"[TEASER++] Cloud #{i+1} registered successfully")
+            print(f"[TEASER++] Cloud #{i+1} registered successfully (transform updated)")
         
         # Reset view to show all registered clouds
         if self._accumulator_view is not None:
@@ -879,6 +956,7 @@ class DualViewer:
         Q_KEY = ord('Q')
         F_KEY = ord('F')
         G_KEY = ord('G')
+        DELETE_KEY = 261  # GLFW key code for DELETE
         
         # Quit callback - closes all windows gracefully
         def quit_callback(v):
@@ -899,10 +977,15 @@ class DualViewer:
             self._perform_teaser_registration()
             return False
         
+        def delete_callback(v):
+            self._remove_last_snapshot()
+            return False
+        
         vis.register_key_callback(Q_KEY, quit_callback)
         vis.register_key_callback(SPACEBAR_KEY, spawn_callback)
         vis.register_key_callback(F_KEY, switch_callback)
         vis.register_key_callback(G_KEY, registration_callback)
+        vis.register_key_callback(DELETE_KEY, delete_callback)
         
         # Toggle callbacks - always operate on main view geometries
         for key, geom_list in self._toggle_geometries.items():
@@ -981,7 +1064,9 @@ class DualViewer:
             self._main_view.destroy_window()
         if self._accumulator_view is not None:
             self._accumulator_view.destroy_window()
-            self._accumulated_clouds.clear()
+            self._original_clouds.clear()
+            self._display_clouds.clear()
+            self._cloud_transforms.clear()
     
     def _print_controls(self):
         """Print keyboard controls to console."""
@@ -1014,6 +1099,7 @@ class DualViewer:
         
         # Snapshot and registration
         print(f"    [SPACE] Take snapshot (4x resolution, added to accumulator)")
+        print(f"    [DEL] Delete last snapshot from accumulator")
         print(f"    [G] Global registration (TEASER++) on accumulated snapshots")
         
         # Quit
