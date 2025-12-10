@@ -710,6 +710,30 @@ class DualViewer:
         
         print(f"[Accumulator] Added snapshot #{len(self._original_clouds)} ({len(original.points)} points, transform=identity)")
     
+    def _zoom_to_fit_accumulator(self):
+        """
+        Zoom to fit: re-frame and re-center the camera in the accumulator view.
+        
+        Resets the viewport to show all accumulated snapshots, centered at the origin
+        (where camera-local-frame clouds are stored).
+        """
+        if self._accumulator_view is None:
+            print("[Zoom] Accumulator view not available")
+            return
+        
+        if len(self._display_clouds) == 0:
+            print("[Zoom] No snapshots to frame")
+            return
+        
+        # Reset view point to fit all geometries
+        self._accumulator_view.reset_view_point(True)
+        
+        # Center the camera on the origin (all clouds are in camera-local frame)
+        ctr = self._accumulator_view.get_view_control()
+        ctr.set_lookat(np.array([0.0, 0.0, 0.0]))
+        
+        print(f"[Zoom] Accumulator view re-centered ({len(self._display_clouds)} snapshots)")
+    
     def _remove_last_snapshot(self):
         """
         Remove the last captured snapshot from the accumulator.
@@ -1016,6 +1040,7 @@ class DualViewer:
         Q_KEY = ord('Q')
         F_KEY = ord('F')
         G_KEY = ord('G')
+        Z_KEY = ord('Z')
         DELETE_KEY = 261  # GLFW key code for DELETE
         
         # Quit callback - closes all windows gracefully
@@ -1041,10 +1066,15 @@ class DualViewer:
             self._remove_last_snapshot()
             return False
         
+        def zoom_fit_callback(v):
+            self._zoom_to_fit_accumulator()
+            return False
+        
         vis.register_key_callback(Q_KEY, quit_callback)
         vis.register_key_callback(SPACEBAR_KEY, spawn_callback)
         vis.register_key_callback(F_KEY, switch_callback)
         vis.register_key_callback(G_KEY, registration_callback)
+        vis.register_key_callback(Z_KEY, zoom_fit_callback)
         vis.register_key_callback(DELETE_KEY, delete_callback)
         
         # Toggle callbacks - always operate on main view geometries
@@ -1161,9 +1191,11 @@ class DualViewer:
         print(f"    [SPACE] Take snapshot (4x resolution, added to accumulator)")
         print(f"    [DEL] Delete last snapshot from accumulator")
         print(f"    [G] Global registration (TEASER++) on accumulated snapshots")
+        print(f"    [Z] Zoom to fit - re-center accumulator view to show all clouds")
         
-        # Quit
+        # Quit and help
         print("-" * 60)
         print(f"    [Q] Quit (closes all windows)")
+        print(f"    [H] Show Open3D built-in hotkeys (in terminal)")
         print("=" * 60)
 
