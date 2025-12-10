@@ -1011,7 +1011,7 @@ class DualViewer:
         print(f"[TEASER++] Registering {len(self._original_clouds)} point cloud snapshots...")
         
         voxel_size = self._teaser_voxel_size
-        n_samples = 500
+        n_samples = 2000
         downsample_method = DownsampleMethod.FPS
         total_time_ms = 0
         
