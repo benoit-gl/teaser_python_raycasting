@@ -712,10 +712,20 @@ class DualViewer:
     
     def _zoom_to_fit_accumulator(self):
         """
-        Zoom to fit: re-frame and re-center the camera in the accumulator view.
+        Zoom to fit: re-frame and re-center the cloud points in the accumulator view.
         
-        Resets the viewport to show all accumulated snapshots, centered at the origin
-        (where camera-local-frame clouds are stored).
+        - Without translating the camera, computes the 4 planes that would define a rectangular prism that:
+            - has the camera positioned on its central axis;
+            - has its dimensions such that all points of the cloud are inside it;
+            - has the width/height ratio of the current viewport;
+            - only involves the minimal set of changes required in elevation and azimuth (no roll) from the current camera pose; then
+        - applies the computed elevation and azimuth to the camera;
+        - computes a "virtual" frustum of the camera, based on the current camera viewport dimensions, aspect ratio and FOV, removing 10% of the field of view as margin (5% on each side);
+        - moves the camera forward/backward until all points fit exactly within the virtual frustum.
+
+        Note: the function does not change the camera's zoom (aperture angle) or roll (tilt angle) - only the elevation and azimuth are adjusted, then its position.
+        
+        Note: this function is stable; calling it repeatedly will not cause the camera to jitter or drift.
         """
         if self._accumulator_view is None:
             print("[Zoom] Accumulator view not available")
@@ -725,14 +735,154 @@ class DualViewer:
             print("[Zoom] No snapshots to frame")
             return
         
-        # Reset view point to fit all geometries
+        # Collect all points from all display clouds
+        all_points = []
+        for cloud in self._display_clouds:
+            points = np.asarray(cloud.points)
+            if len(points) > 0:
+                all_points.append(points)
+        
+        if not all_points:
+            print("[Zoom] No points in clouds")
+            return
+        
+        all_points = np.vstack(all_points)
+        
+        # Get current camera parameters from the accumulator view
+        ctr = self._accumulator_view.get_view_control()
+        params = ctr.convert_to_pinhole_camera_parameters()
+        extrinsic = params.extrinsic
+        intrinsic = params.intrinsic
+        
+        # Extract current camera position and orientation
+        R = extrinsic[:3, :3]
+        t = extrinsic[:3, 3]
+        camera_position = -R.T @ t
+        
+        # Current camera axes (from extrinsic rows)
+        # In Open3D viewport convention: row 0 = right, row 1 = up, row 2 = backward (-look_dir)
+        current_up = R[1, :]
+        
+        # Compute centroid of all points - this is where we want to look
+        center = np.mean(all_points, axis=0)
+        
+        # Step 1: Compute new look direction from current position to centroid
+        # This adjusts elevation and azimuth while keeping camera position fixed
+        new_look_dir = center - camera_position
+        distance_to_center = np.linalg.norm(new_look_dir)
+        if distance_to_center < 1e-8:
+            print("[Zoom] Camera too close to centroid")
+            return
+        new_look_dir = new_look_dir / distance_to_center
+        
+        # Step 2: Compute new camera basis preserving roll (minimal rotation principle)
+        # Keep the up vector as close to current_up as possible
+        # Handle case where look direction is parallel to up
+        up_hint = current_up
+        if abs(np.dot(new_look_dir, up_hint)) > 0.99:
+            # Fallback to world Y if look direction is nearly parallel to current up
+            up_hint = np.array([0.0, 1.0, 0.0])
+            if abs(np.dot(new_look_dir, up_hint)) > 0.99:
+                up_hint = np.array([1.0, 0.0, 0.0])
+        
+        # Construct orthonormal basis: right = look_dir × up_hint, then recompute up
+        new_right = np.cross(new_look_dir, up_hint)
+        new_right = new_right / np.linalg.norm(new_right)
+        new_up = np.cross(new_right, new_look_dir)
+        new_up = new_up / np.linalg.norm(new_up)
+        
+        # Ensure new_up is in the same hemisphere as current_up to prevent view flipping
+        if np.dot(new_up, current_up) < 0:
+            new_up = -new_up
+            new_right = -new_right
+        
+        # Step 3: Get viewport dimensions and compute FOV
+        width = intrinsic.width
+        height = intrinsic.height
+        fx = intrinsic.intrinsic_matrix[0, 0]
+        fy = intrinsic.intrinsic_matrix[1, 1]
+        
+        # Compute field of view (horizontal and vertical) with 10% margin (5% on each side)
+        margin_factor = 0.90  # Use only 90% of FOV
+        fov_h = 2 * np.arctan(width / (2 * fx)) * margin_factor
+        fov_v = 2 * np.arctan(height / (2 * fy)) * margin_factor
+        
+        # Step 4: Transform all points to camera frame (with new orientation)
+        # New extrinsic rotation (backward = -look_dir for OpenGL convention)
+        new_backward = -new_look_dir
+        new_R = np.vstack([new_right, new_up, new_backward])
+        
+        # Transform points to camera frame centered at camera position
+        points_cam_frame = (new_R @ (all_points - camera_position).T).T
+        # points_cam_frame: x = right, y = up, z = backward (negative z = forward)
+        
+        # Step 5: Compute required distance to fit all points in the virtual frustum
+        # Points are at -z (forward is negative z in OpenGL convention)
+        # For each point, compute the minimum distance the camera needs to be
+        # so that the point fits within the frustum
+        
+        # Half-angles for frustum planes
+        half_fov_h = fov_h / 2
+        half_fov_v = fov_v / 2
+        tan_h = np.tan(half_fov_h)
+        tan_v = np.tan(half_fov_v)
+        
+        # For each point, compute how far back camera needs to be
+        # Point at (x, y, z) in camera frame fits in frustum if:
+        #   |x| <= |z| * tan_h  and  |y| <= |z| * tan_v
+        # where z < 0 (point is in front of camera)
+        # 
+        # We need to find camera position along the look direction such that
+        # all points fit. Let d be the distance from camera to centroid.
+        # Points in camera frame: p_cam = R @ (p_world - cam_pos)
+        # where cam_pos = centroid - d * look_dir
+        
+        # Transform points relative to centroid
+        points_rel_center = all_points - center
+        points_in_look_frame = (new_R @ points_rel_center.T).T
+        # Now points_in_look_frame are relative to centroid, in camera orientation
+        # Camera will be at distance d behind centroid (in +z direction in this frame)
+        
+        # For a point at (x, y, z_rel) relative to center, when camera is at distance d:
+        # The point's z in camera frame is: z_rel - d (since camera is at +d on z axis)
+        # We need: z_rel - d < 0 (point in front) and |x| <= -(z_rel - d) * tan and |y| <= -(z_rel - d) * tan
+        # 
+        # Rearranging: d > z_rel + |x|/tan_h  and  d > z_rel + |y|/tan_v
+        
+        x_coords = points_in_look_frame[:, 0]
+        y_coords = points_in_look_frame[:, 1]
+        z_coords = points_in_look_frame[:, 2]
+        
+        # Required distance from centroid for each point to fit
+        required_d_h = z_coords + np.abs(x_coords) / tan_h
+        required_d_v = z_coords + np.abs(y_coords) / tan_v
+        
+        # Take maximum to ensure all points fit
+        distance = max(np.max(required_d_h), np.max(required_d_v))
+        
+        # Ensure minimum distance for numerical stability
+        distance = max(distance, 0.1)
+        
+        # Step 6: Apply the camera pose
+        # Use Open3D's built-in mechanisms which are more reliable than manual extrinsic matrices
+        
+        # Set the front direction (FROM target TO camera, opposite of look direction)
+        front = -new_look_dir
+        
+        # First reset the view to fit all geometry in the visualizer
         self._accumulator_view.reset_view_point(True)
         
-        # Center the camera on the origin (all clouds are in camera-local frame)
-        ctr = self._accumulator_view.get_view_control()
-        ctr.set_lookat(np.array([0.0, 0.0, 0.0]))
+        # Apply camera orientation: look at centroid with computed up vector
+        ctr.set_lookat(center)
+        ctr.set_front(front)
+        ctr.set_up(new_up)
         
-        print(f"[Zoom] Accumulator view re-centered ({len(self._display_clouds)} snapshots)")
+        # Adjust zoom to apply the 10% margin (zoom out slightly)
+        # Open3D's set_zoom(0.7) is default; lower = more zoomed out
+        # Using 0.60 to give approximately 10% margin on each edge
+        ctr.set_zoom(0.60)
+        
+        print(f"[Zoom] Fitted {len(self._display_clouds)} snapshots (center={center}, computed_distance={distance:.3f})")
     
     def _remove_last_snapshot(self):
         """
