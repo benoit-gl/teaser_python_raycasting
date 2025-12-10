@@ -714,14 +714,10 @@ class DualViewer:
         """
         Zoom to fit: re-frame and re-center the cloud points in the accumulator view.
         
-        - Without translating the camera, computes the 4 planes that would define a rectangular prism that:
-            - has the camera positioned on its central axis;
-            - has its dimensions such that all points of the cloud are inside it;
-            - has the width/height ratio of the current viewport;
-            - only involves the minimal set of changes required in elevation and azimuth (no roll) from the current camera pose; then
-        - applies the computed elevation and azimuth to the camera;
+        - Without translating the camera, computes centroid of the cloud points;
+        - applies 'lookAt' for the viewport camera to the centroid, using the minimal azimuth and elevation changes required to put the camera's forward direction towards the centroid;
         - computes a "virtual" frustum of the camera, based on the current camera viewport dimensions, aspect ratio and FOV, removing 10% of the field of view as margin (5% on each side);
-        - moves the camera forward/backward until all points fit exactly within the virtual frustum.
+        - moves the camera forward/backward along its view axis until all points fit exactly within the virtual frustum.
 
         Note: the function does not change the camera's zoom (aperture angle) or roll (tilt angle) - only the elevation and azimuth are adjusted, then its position.
         
@@ -762,9 +758,18 @@ class DualViewer:
         # Current camera axes (from extrinsic rows)
         # In Open3D viewport convention: row 0 = right, row 1 = up, row 2 = backward (-look_dir)
         current_up = R[1, :]
+        current_look_dir = -R[2, :]  # Forward = -backward
+        
+        print(f"[Zoom DEBUG] === BEFORE ===")
+        print(f"[Zoom DEBUG] Camera position: {camera_position}")
+        print(f"[Zoom DEBUG] Camera look_dir: {current_look_dir}")
+        print(f"[Zoom DEBUG] Camera up: {current_up}")
+        print(f"[Zoom DEBUG] Extrinsic R:\n{R}")
+        print(f"[Zoom DEBUG] Extrinsic t: {t}")
         
         # Compute centroid of all points - this is where we want to look
         center = np.mean(all_points, axis=0)
+        print(f"[Zoom DEBUG] Centroid (lookat target): {center}")
         
         # Step 1: Compute new look direction from current position to centroid
         # This adjusts elevation and azimuth while keeping camera position fixed
@@ -775,13 +780,15 @@ class DualViewer:
             return
         new_look_dir = new_look_dir / distance_to_center
         
-        # Step 2: Compute new camera basis preserving roll (minimal rotation principle)
-        # Keep the up vector as close to current_up as possible
-        # Handle case where look direction is parallel to up
-        up_hint = current_up
+        # Step 2: Compute new camera basis using a fixed world up reference
+        # Use Open3D's default up direction [0, -1, 0] as stable reference to prevent flipping
+        world_up = np.array([0.0, -1.0, 0.0])
+        
+        # Handle case where look direction is parallel to world up
+        up_hint = world_up
         if abs(np.dot(new_look_dir, up_hint)) > 0.99:
-            # Fallback to world Y if look direction is nearly parallel to current up
-            up_hint = np.array([0.0, 1.0, 0.0])
+            # Fallback to world Z if look direction is nearly parallel to world up
+            up_hint = np.array([0.0, 0.0, 1.0])
             if abs(np.dot(new_look_dir, up_hint)) > 0.99:
                 up_hint = np.array([1.0, 0.0, 0.0])
         
@@ -791,10 +798,14 @@ class DualViewer:
         new_up = np.cross(new_right, new_look_dir)
         new_up = new_up / np.linalg.norm(new_up)
         
-        # Ensure new_up is in the same hemisphere as current_up to prevent view flipping
-        if np.dot(new_up, current_up) < 0:
+        # Ensure new_up is in the same hemisphere as world_up to prevent view flipping
+        if np.dot(new_up, world_up) < 0:
             new_up = -new_up
             new_right = -new_right
+        
+        print(f"[Zoom DEBUG] New look_dir: {new_look_dir}")
+        print(f"[Zoom DEBUG] New up: {new_up}")
+        print(f"[Zoom DEBUG] New right: {new_right}")
         
         # Step 3: Get viewport dimensions and compute FOV
         width = intrinsic.width
@@ -806,6 +817,9 @@ class DualViewer:
         margin_factor = 0.90  # Use only 90% of FOV
         fov_h = 2 * np.arctan(width / (2 * fx)) * margin_factor
         fov_v = 2 * np.arctan(height / (2 * fy)) * margin_factor
+        
+        print(f"[Zoom DEBUG] Viewport: {width}x{height}, fx={fx:.2f}, fy={fy:.2f}")
+        print(f"[Zoom DEBUG] FOV (with margin): h={np.degrees(fov_h):.2f}°, v={np.degrees(fov_v):.2f}°")
         
         # Step 4: Transform all points to camera frame (with new orientation)
         # New extrinsic rotation (backward = -look_dir for OpenGL convention)
@@ -860,29 +874,68 @@ class DualViewer:
         # Take maximum to ensure all points fit
         distance = max(np.max(required_d_h), np.max(required_d_v))
         
+        print(f"[Zoom DEBUG] Points in look frame - x: [{x_coords.min():.3f}, {x_coords.max():.3f}], y: [{y_coords.min():.3f}, {y_coords.max():.3f}], z: [{z_coords.min():.3f}, {z_coords.max():.3f}]")
+        print(f"[Zoom DEBUG] tan_h={tan_h:.4f}, tan_v={tan_v:.4f}")
+        print(f"[Zoom DEBUG] max(required_d_h)={np.max(required_d_h):.3f}, max(required_d_v)={np.max(required_d_v):.3f}")
+        
         # Ensure minimum distance for numerical stability
         distance = max(distance, 0.1)
         
-        # Step 6: Apply the camera pose
-        # Use Open3D's built-in mechanisms which are more reliable than manual extrinsic matrices
+        print(f"[Zoom DEBUG] Computed distance: {distance:.6f}")
         
-        # Set the front direction (FROM target TO camera, opposite of look direction)
+        # Step 6: Apply camera pose using ViewControl methods (more reliable than pinhole params)
+        # Front is the direction FROM target TO camera (opposite of look direction)
         front = -new_look_dir
         
-        # First reset the view to fit all geometry in the visualizer
+        print(f"[Zoom DEBUG] === APPLYING VIEW ===")
+        print(f"[Zoom DEBUG] set_lookat: {center}")
+        print(f"[Zoom DEBUG] set_front: {front}")
+        print(f"[Zoom DEBUG] set_up: {new_up}")
+        
+        # First reset to establish geometry-based defaults
         self._accumulator_view.reset_view_point(True)
         
-        # Apply camera orientation: look at centroid with computed up vector
+        # Get default distance after reset (Open3D computes this based on bounding box)
+        params_default = ctr.convert_to_pinhole_camera_parameters()
+        R_default = params_default.extrinsic[:3, :3]
+        t_default = params_default.extrinsic[:3, 3]
+        cam_default = -R_default.T @ t_default
+        default_distance = np.linalg.norm(cam_default - center)
+        
+        print(f"[Zoom DEBUG] Default camera pos after reset: {cam_default}")
+        print(f"[Zoom DEBUG] Default distance to centroid: {default_distance:.6f}")
+        
+        # Apply orientation
         ctr.set_lookat(center)
         ctr.set_front(front)
         ctr.set_up(new_up)
         
-        # Adjust zoom to apply the 10% margin (zoom out slightly)
-        # Open3D's set_zoom(0.7) is default; lower = more zoomed out
-        # Using 0.60 to give approximately 10% margin on each edge
-        ctr.set_zoom(0.60)
+        # Compute zoom: Open3D's zoom is inversely related to distance
+        # zoom=1.0 corresponds to some default distance, zoom<1 = farther, zoom>1 = closer
+        # We want camera at 'distance' from center, default is at 'default_distance'
+        # Approximate relationship: zoom ≈ default_distance / desired_distance
+        if default_distance > 1e-8:
+            zoom = default_distance / distance
+            zoom = np.clip(zoom, 0.01, 2.0)  # Clamp to reasonable range
+        else:
+            zoom = 0.7  # Fallback
         
-        print(f"[Zoom] Fitted {len(self._display_clouds)} snapshots (center={center}, computed_distance={distance:.3f})")
+        print(f"[Zoom DEBUG] Computed zoom: {zoom:.4f} (default_dist={default_distance:.4f}, desired_dist={distance:.4f})")
+        ctr.set_zoom(zoom)
+        
+        # Verify final state
+        params_after = ctr.convert_to_pinhole_camera_parameters()
+        R_after = params_after.extrinsic[:3, :3]
+        t_after = params_after.extrinsic[:3, 3]
+        cam_after = -R_after.T @ t_after
+        final_distance = np.linalg.norm(cam_after - center)
+        
+        print(f"[Zoom DEBUG] === AFTER (verification) ===")
+        print(f"[Zoom DEBUG] Camera position after: {cam_after}")
+        print(f"[Zoom DEBUG] Final distance to centroid: {final_distance:.6f}")
+        print(f"[Zoom DEBUG] Look direction after: {-R_after[2, :]}")
+        
+        print(f"[Zoom] Fitted {len(self._display_clouds)} snapshots (center={center}, distance={distance:.3f})")
     
     def _remove_last_snapshot(self):
         """
