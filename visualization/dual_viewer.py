@@ -6,6 +6,7 @@ raycasting camera's perspective), running simultaneously.
 """
 
 from typing import List, Dict, Callable, Optional
+import time
 import numpy as np
 import open3d as o3d
 from scipy.spatial import cKDTree
@@ -848,6 +849,51 @@ class DualViewer:
         result.transform(transform)
         return result
     
+    def _print_teaser_metrics(self, solver, num_correspondences: int, solve_time_ms: float, cloud_idx: int):
+        """
+        Print TEASER++ internal metrics after registration.
+        
+        Args:
+            solver: The TEASER++ solver after solve() has been called
+            num_correspondences: Number of putative correspondences fed to solver
+            solve_time_ms: Time taken by solve() in milliseconds
+            cloud_idx: Index of the cloud being registered (for display)
+        """
+        solution = solver.getSolution()
+        
+        # Get inlier information from each stage
+        try:
+            max_clique_inliers = solver.getInlierMaxClique()
+            num_max_clique = len(max_clique_inliers) if max_clique_inliers is not None else 0
+        except:
+            num_max_clique = 0
+        
+        try:
+            rotation_inliers = solver.getRotationInliers()
+            num_rotation_inliers = len(rotation_inliers) if rotation_inliers is not None else 0
+        except:
+            num_rotation_inliers = 0
+        
+        try:
+            translation_inliers = list(solver.translation_inliers) if hasattr(solver, 'translation_inliers') else []
+            num_translation_inliers = len(translation_inliers)
+        except:
+            num_translation_inliers = 0
+        
+        # Compute inlier ratios
+        max_clique_ratio = num_max_clique / num_correspondences if num_correspondences > 0 else 0
+        rotation_inlier_ratio = num_rotation_inliers / num_correspondences if num_correspondences > 0 else 0
+        translation_inlier_ratio = num_translation_inliers / num_correspondences if num_correspondences > 0 else 0
+        
+        # Print metrics
+        print(f"[TEASER++ Metrics] Cloud #{cloud_idx}:")
+        print(f"           Solution valid: {solution.valid if hasattr(solution, 'valid') else 'N/A'}")
+        print(f"           Solve time: {solve_time_ms:.2f} ms")
+        print(f"           Putative correspondences: {num_correspondences}")
+        print(f"           Max clique inliers: {num_max_clique} ({max_clique_ratio*100:.1f}%)")
+        print(f"           Rotation inliers: {num_rotation_inliers} ({rotation_inlier_ratio*100:.1f}%)")
+        print(f"           Translation inliers: {num_translation_inliers} ({translation_inlier_ratio*100:.1f}%)")
+    
     def _perform_teaser_registration(self):
         """
         Perform TEASER++ registration on accumulated point cloud snapshots.
@@ -857,6 +903,8 @@ class DualViewer:
         
         If called multiple times, transformation matrices are updated incrementally:
         T_new = dT @ T_old, where dT is the incremental transform from TEASER++.
+        
+        Prints TEASER++ internal metrics for performance evaluation.
         """
         if len(self._original_clouds) < 2:
             print(f"[TEASER++] Need at least 2 snapshots for registration (have {len(self._original_clouds)})")
@@ -868,6 +916,7 @@ class DualViewer:
         print(f"[TEASER++] Registering {len(self._original_clouds)} point cloud snapshots...")
         
         voxel_size = self._teaser_voxel_size
+        total_time_ms = 0
         
         # Use the first cloud (with its current transform) as reference
         ref_transformed = self._get_transformed_cloud(0)
@@ -891,22 +940,31 @@ class DualViewer:
             
             # Find correspondences using FPFH features
             corrs_ref, corrs_src = self._find_correspondences(ref_feats, src_feats, mutual_filter=True)
+            num_correspondences = len(corrs_ref)
             
-            if len(corrs_ref) < 3:
-                print(f"[TEASER++] Warning: Only {len(corrs_ref)} correspondences found for cloud #{i+1}, skipping")
+            if num_correspondences < 3:
+                print(f"[TEASER++] Warning: Only {num_correspondences} correspondences found for cloud #{i+1}, skipping")
                 continue
             
-            print(f"[TEASER++] Found {len(corrs_ref)} putative correspondences")
+            print(f"[TEASER++] Found {num_correspondences} putative correspondences")
             
             # Extract corresponding points
             ref_corr = ref_xyz[:, corrs_ref]  # 3xK
             src_corr = src_xyz[:, corrs_src]  # 3xK
             
-            # Run TEASER++ registration
+            # Run TEASER++ registration with timing
             noise_bound = voxel_size
             solver = self._get_teaser_solver(noise_bound)
+            
+            start_time = time.perf_counter()
             solver.solve(src_corr, ref_corr)
+            solve_time_ms = (time.perf_counter() - start_time) * 1000
+            total_time_ms += solve_time_ms
+            
             solution = solver.getSolution()
+            
+            # Print TEASER++ internal metrics
+            self._print_teaser_metrics(solver, num_correspondences, solve_time_ms, i + 1)
             
             # Build incremental transformation matrix
             dT = np.eye(4)
@@ -938,7 +996,9 @@ class DualViewer:
             ctr.set_lookat(np.array([0.0, 0.0, 0.0]))
         
         print("=" * 60)
-        print(f"[TEASER++] Registration complete! Check 'Accumulated Snapshots' window.")
+        print(f"[TEASER++] Registration complete!")
+        print(f"           Total TEASER++ solve time: {total_time_ms:.2f} ms")
+        print(f"           Check 'Accumulated Snapshots' window.")
         print("=" * 60)
     
     def _register_global_callbacks(self, vis: o3d.visualization.VisualizerWithKeyCallback):
