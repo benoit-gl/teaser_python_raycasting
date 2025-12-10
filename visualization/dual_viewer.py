@@ -9,8 +9,6 @@ from typing import List, Dict, Callable, Optional
 import time
 import numpy as np
 import open3d as o3d
-from scipy.spatial import cKDTree
-import teaserpp_python
 
 from camera import PinholeCamera
 from config import (
@@ -20,6 +18,7 @@ from config import (
     POINT_SIZE, LINE_WIDTH, CAMERA_VIEW_POINT_SIZE
 )
 from visualization.camera_geometry import create_camera_frustum, create_camera_marker
+from registration import register_point_clouds, DownsampleMethod
 from raycasting import MeshRaycaster
 
 
@@ -973,89 +972,6 @@ class DualViewer:
         
         print(f"[Delete] Removed snapshot #{len(self._original_clouds) + 1} ({len(removed_original.points)} points), {len(self._original_clouds)} remaining")
     
-    def _extract_fpfh_features(self, pcd: o3d.geometry.PointCloud, voxel_size: float) -> np.ndarray:
-        """
-        Extract FPFH features from a point cloud.
-        
-        Args:
-            pcd: Open3D point cloud (will be modified - normals estimated if missing)
-            voxel_size: Voxel size for radius computation
-            
-        Returns:
-            FPFH features as Nx33 numpy array
-        """
-        radius_normal = voxel_size * 2
-        pcd.estimate_normals(
-            o3d.geometry.KDTreeSearchParamHybrid(radius=radius_normal, max_nn=30))
-        
-        radius_feature = voxel_size * 5
-        fpfh = o3d.pipelines.registration.compute_fpfh_feature(
-            pcd, o3d.geometry.KDTreeSearchParamHybrid(radius=radius_feature, max_nn=100))
-        return np.array(fpfh.data).T
-    
-    def _find_correspondences(
-        self,
-        feats0: np.ndarray,
-        feats1: np.ndarray,
-        mutual_filter: bool = True
-    ) -> tuple:
-        """
-        Find point correspondences based on FPFH feature similarity.
-        
-        Args:
-            feats0: FPFH features from first point cloud (Nx33)
-            feats1: FPFH features from second point cloud (Mx33)
-            mutual_filter: If True, only keep mutually nearest neighbors
-            
-        Returns:
-            Tuple of (indices_in_cloud0, indices_in_cloud1)
-        """
-        # Find nearest neighbors from cloud0 to cloud1
-        tree1 = cKDTree(feats1)
-        _, nns01 = tree1.query(feats0, k=1, workers=-1)
-        corres01_idx0 = np.arange(len(nns01))
-        corres01_idx1 = nns01
-        
-        if not mutual_filter:
-            return corres01_idx0, corres01_idx1
-        
-        # Find nearest neighbors from cloud1 to cloud0
-        tree0 = cKDTree(feats0)
-        _, nns10 = tree0.query(feats1, k=1, workers=-1)
-        corres10_idx0 = nns10
-        
-        # Keep only mutual correspondences
-        mutual_mask = (corres10_idx0[corres01_idx1] == corres01_idx0)
-        corres_idx0 = corres01_idx0[mutual_mask]
-        corres_idx1 = corres01_idx1[mutual_mask]
-        
-        return corres_idx0, corres_idx1
-    
-    def _get_teaser_solver(self, noise_bound: float) -> teaserpp_python.RobustRegistrationSolver:
-        """
-        Create and configure a TEASER++ solver.
-        
-        Args:
-            noise_bound: Expected noise bound for the registration
-            
-        Returns:
-            Configured TEASER++ solver
-        """
-        solver_params = teaserpp_python.RobustRegistrationSolver.Params()
-        solver_params.cbar2 = 1.0
-        solver_params.noise_bound = noise_bound
-        solver_params.estimate_scaling = False
-        solver_params.inlier_selection_mode = \
-            teaserpp_python.RobustRegistrationSolver.INLIER_SELECTION_MODE.PMC_EXACT
-        solver_params.rotation_tim_graph = \
-            teaserpp_python.RobustRegistrationSolver.INLIER_GRAPH_FORMULATION.CHAIN
-        solver_params.rotation_estimation_algorithm = \
-            teaserpp_python.RobustRegistrationSolver.ROTATION_ESTIMATION_ALGORITHM.GNC_TLS
-        solver_params.rotation_gnc_factor = 1.4
-        solver_params.rotation_max_iterations = 10000
-        solver_params.rotation_cost_threshold = 1e-16
-        return teaserpp_python.RobustRegistrationSolver(solver_params)
-    
     def _get_transformed_cloud(self, index: int) -> o3d.geometry.PointCloud:
         """
         Get a point cloud with current transformation applied (for registration).
@@ -1073,51 +989,6 @@ class DualViewer:
         result.transform(transform)
         return result
     
-    def _print_teaser_metrics(self, solver, num_correspondences: int, solve_time_ms: float, cloud_idx: int):
-        """
-        Print TEASER++ internal metrics after registration.
-        
-        Args:
-            solver: The TEASER++ solver after solve() has been called
-            num_correspondences: Number of putative correspondences fed to solver
-            solve_time_ms: Time taken by solve() in milliseconds
-            cloud_idx: Index of the cloud being registered (for display)
-        """
-        solution = solver.getSolution()
-        
-        # Get inlier information from each stage
-        try:
-            max_clique_inliers = solver.getInlierMaxClique()
-            num_max_clique = len(max_clique_inliers) if max_clique_inliers is not None else 0
-        except:
-            num_max_clique = 0
-        
-        try:
-            rotation_inliers = solver.getRotationInliers()
-            num_rotation_inliers = len(rotation_inliers) if rotation_inliers is not None else 0
-        except:
-            num_rotation_inliers = 0
-        
-        try:
-            translation_inliers = list(solver.translation_inliers) if hasattr(solver, 'translation_inliers') else []
-            num_translation_inliers = len(translation_inliers)
-        except:
-            num_translation_inliers = 0
-        
-        # Compute inlier ratios
-        max_clique_ratio = num_max_clique / num_correspondences if num_correspondences > 0 else 0
-        rotation_inlier_ratio = num_rotation_inliers / num_correspondences if num_correspondences > 0 else 0
-        translation_inlier_ratio = num_translation_inliers / num_correspondences if num_correspondences > 0 else 0
-        
-        # Print metrics
-        print(f"[TEASER++ Metrics] Cloud #{cloud_idx}:")
-        print(f"           Solution valid: {solution.valid if hasattr(solution, 'valid') else 'N/A'}")
-        print(f"           Solve time: {solve_time_ms:.2f} ms")
-        print(f"           Putative correspondences: {num_correspondences}")
-        print(f"           Max clique inliers: {num_max_clique} ({max_clique_ratio*100:.1f}%)")
-        print(f"           Rotation inliers: {num_rotation_inliers} ({rotation_inlier_ratio*100:.1f}%)")
-        print(f"           Translation inliers: {num_translation_inliers} ({translation_inlier_ratio*100:.1f}%)")
-    
     def _perform_teaser_registration(self):
         """
         Perform TEASER++ registration on accumulated point cloud snapshots.
@@ -1128,7 +999,7 @@ class DualViewer:
         If called multiple times, transformation matrices are updated incrementally:
         T_new = dT @ T_old, where dT is the incremental transform from TEASER++.
         
-        Prints TEASER++ internal metrics for performance evaluation.
+        Uses the registration module for the actual TEASER++ computation.
         """
         if len(self._original_clouds) < 2:
             print(f"[TEASER++] Need at least 2 snapshots for registration (have {len(self._original_clouds)})")
@@ -1140,84 +1011,52 @@ class DualViewer:
         print(f"[TEASER++] Registering {len(self._original_clouds)} point cloud snapshots...")
         
         voxel_size = self._teaser_voxel_size
+        n_samples = 500
+        downsample_method = DownsampleMethod.FPS
         total_time_ms = 0
         
         # Use the first cloud (with its current transform) as reference
-        ref_transformed = self._get_transformed_cloud(0)
-        ref_down = ref_transformed.voxel_down_sample(voxel_size=voxel_size)
-        ref_feats = self._extract_fpfh_features(ref_down, voxel_size)
-        ref_xyz = np.asarray(ref_down.points).T  # 3xN format for TEASER++
-        
-        print(f"[TEASER++] Reference cloud: {len(self._original_clouds[0].points)} pts -> {len(ref_down.points)} after downsampling")
+        ref_cloud = self._get_transformed_cloud(0)
         
         # Register each subsequent cloud to the reference
         for i in range(1, len(self._original_clouds)):
             original_color = np.asarray(self._original_clouds[i].colors)[0] if len(self._original_clouds[i].colors) > 0 else None
             
             # Get source cloud with current transformation applied
-            src_transformed = self._get_transformed_cloud(i)
-            src_down = src_transformed.voxel_down_sample(voxel_size=voxel_size)
-            src_feats = self._extract_fpfh_features(src_down, voxel_size)
-            src_xyz = np.asarray(src_down.points).T  # 3xN format for TEASER++
+            src_cloud = self._get_transformed_cloud(i)
             
-            print(f"[TEASER++] Cloud #{i+1}: {len(self._original_clouds[i].points)} pts -> {len(src_down.points)} after downsampling")
+            print(f"\n[TEASER++] Registering cloud #{i+1}...")
             
-            # Find correspondences using FPFH features
-            corrs_ref, corrs_src = self._find_correspondences(ref_feats, src_feats, mutual_filter=True)
-            num_correspondences = len(corrs_ref)
-            
-            if num_correspondences < 3:
-                print(f"[TEASER++] Warning: Only {num_correspondences} correspondences found for cloud #{i+1}, skipping")
+            try:
+                # Use the registration module
+                result = register_point_clouds(
+                    ref_cloud=ref_cloud,
+                    src_cloud=src_cloud,
+                    voxel_size=voxel_size,
+                    n_samples=n_samples,
+                    downsample_method=downsample_method,
+                    verbose=True
+                )
+                
+                total_time_ms += result.solve_time_ms
+                
+                # Update the transformation matrix: T_new = dT @ T_old
+                self._cloud_transforms[i] = result.transform @ self._cloud_transforms[i]
+                
+                # Update the display cloud from original + new transform
+                self._update_display_cloud(i)
+                
+                # Restore original color
+                if original_color is not None:
+                    self._display_clouds[i].paint_uniform_color(original_color)
+                    if self._accumulator_view is not None:
+                        self._accumulator_view.update_geometry(self._display_clouds[i])
+                
+                print(f"[TEASER++] Cloud #{i+1} registered successfully")
+                
+            except ValueError as e:
+                print(f"[TEASER++] Warning: {e}, skipping cloud #{i+1}")
                 continue
-            
-            print(f"[TEASER++] Found {num_correspondences} putative correspondences")
-            
-            # Extract corresponding points
-            ref_corr = ref_xyz[:, corrs_ref]  # 3xK
-            src_corr = src_xyz[:, corrs_src]  # 3xK
-            
-            # Run TEASER++ registration with timing
-            noise_bound = voxel_size
-            solver = self._get_teaser_solver(noise_bound)
-            
-            start_time = time.perf_counter()
-            solver.solve(src_corr, ref_corr)
-            solve_time_ms = (time.perf_counter() - start_time) * 1000
-            total_time_ms += solve_time_ms
-            
-            solution = solver.getSolution()
-            
-            # Print TEASER++ internal metrics
-            self._print_teaser_metrics(solver, num_correspondences, solve_time_ms, i + 1)
-            
-            # Build incremental transformation matrix
-            dT = np.eye(4)
-            dT[:3, :3] = solution.rotation
-            dT[:3, 3] = solution.translation
-            
-            print(f"[TEASER++] Incremental transform for cloud #{i+1}:")
-            print(f"           Rotation:\n{solution.rotation}")
-            print(f"           Translation: {solution.translation}")
-            
-            # Update the transformation matrix: T_new = dT @ T_old
-            self._cloud_transforms[i] = dT @ self._cloud_transforms[i]
-            
-            # Update the display cloud from original + new transform
-            self._update_display_cloud(i)
-            
-            # Restore original color
-            if original_color is not None:
-                self._display_clouds[i].paint_uniform_color(original_color)
-                if self._accumulator_view is not None:
-                    self._accumulator_view.update_geometry(self._display_clouds[i])
-            
-            print(f"[TEASER++] Cloud #{i+1} registered successfully (transform updated)")
-        
-        # Reset view to show all registered clouds
-        if self._accumulator_view is not None:
-            self._accumulator_view.reset_view_point(True)
-            ctr = self._accumulator_view.get_view_control()
-            ctr.set_lookat(np.array([0.0, 0.0, 0.0]))
         
         print("=" * 60)
         print(f"[TEASER++] Registration complete!")
