@@ -701,12 +701,9 @@ class DualViewer:
         # Add display cloud to visualizer
         self._accumulator_view.add_geometry(display, reset_bounding_box=False)
         
-        # On first addition, set up the view to orbit around the origin
+        # On first addition, auto-zoom to fit the cloud
         if len(self._original_clouds) == 1:
-            self._accumulator_view.reset_view_point(True)
-            # Set camera to orbit around origin (where all snapshots are centered)
-            ctr = self._accumulator_view.get_view_control()
-            ctr.set_lookat(np.array([0.0, 0.0, 0.0]))
+            self._zoom_to_fit_accumulator()
         
         print(f"[Accumulator] Added snapshot #{len(self._original_clouds)} ({len(original.points)} points, transform=identity)")
     
