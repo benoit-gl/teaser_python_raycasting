@@ -5,17 +5,16 @@ Orchestrates the MVC components:
 - Initializes and manages models (SceneState, AccumulatorState)
 - Initializes and manages views (SceneView, CameraPreviewView, AccumulatorView)
 - Runs the event loop
-- Handles user input and coordinates actions
+- Handles user input via InputHandler and Commands
 - Synchronizes camera state between views
 """
 
-from typing import List, Tuple, Optional, Dict, Callable
+from typing import List, Tuple, Optional, Dict
 import numpy as np
 import open3d as o3d
 
 from camera import PinholeCamera
 from config import (
-    POINT_CLOUD_COLOR,
     VIEWPORT_CAMERA_POSITION, VIEWPORT_CAMERA_TARGET, VIEWPORT_CAMERA_UP
 )
 from model import SceneState, AccumulatorState
@@ -32,7 +31,7 @@ class AppController:
     Responsibilities:
     - Initialize and wire models and views
     - Run the synchronized multi-window event loop
-    - Handle keyboard input and dispatch actions
+    - Handle keyboard input via InputHandler and Commands
     - Synchronize camera state between camera view and main view
     - Coordinate raycasting updates when camera moves
     
@@ -46,18 +45,6 @@ class AppController:
         controller.run()
     """
     
-    # Key codes
-    KEY_SPACE = 32
-    KEY_Q = ord('Q')
-    KEY_X = ord('X')
-    KEY_F = ord('F')
-    KEY_G = ord('G')
-    KEY_Z = ord('Z')
-    KEY_M = ord('M')
-    KEY_C = ord('C')
-    KEY_V = ord('V')
-    KEY_DELETE = 261  # GLFW key code
-    
     def __init__(self):
         """Create the controller."""
         # Models
@@ -68,6 +55,9 @@ class AppController:
         self._scene_view: Optional[SceneView] = None
         self._camera_view: Optional[CameraPreviewView] = None
         self._accumulator_view: Optional[AccumulatorView] = None
+        
+        # Input handler (created during initialize, needs views)
+        self._input_handler = None
         
         # Runtime state
         self._running: bool = False
@@ -133,8 +123,10 @@ class AppController:
         # Create views
         self._create_views(current_mesh, camera_geometries)
         
-        # Register key callbacks on all views
-        self._register_all_callbacks()
+        # Create input handler and register callbacks on all views
+        from controller.input_handler import InputHandler
+        self._input_handler = InputHandler(self)
+        self._register_input_handlers()
         
         # Listen to model changes
         self._scene_state.add_listener(self._on_scene_state_changed)
@@ -187,171 +179,16 @@ class AppController:
         self._accumulator_view = AccumulatorView(title="Accumulated Snapshots")
     
     # =========================================================================
-    # Key Callback Registration
+    # Input Handler Registration
     # =========================================================================
     
-    def _register_all_callbacks(self):
-        """Register key callbacks on all views."""
+    def _register_input_handlers(self):
+        """Register input handler on all views."""
         views = [self._scene_view, self._camera_view, self._accumulator_view]
         
         for view in views:
             if view is not None:
-                self._register_callbacks_for_view(view)
-    
-    def _register_callbacks_for_view(self, view):
-        """Register all key callbacks for a single view."""
-        callbacks = {
-            self.KEY_Q: self._make_callback(self._on_quit),
-            self.KEY_SPACE: self._make_callback(self._on_spawn),
-            self.KEY_F: self._make_callback(self._on_switch_model),
-            self.KEY_G: self._make_callback(self._on_register),
-            self.KEY_X: self._make_callback(self._on_toggle_display_mode),
-            self.KEY_Z: self._make_callback(self._on_zoom_fit),
-            self.KEY_DELETE: self._make_callback(self._on_delete_last),
-            self.KEY_M: self._make_callback(lambda: self._on_toggle_visibility('M')),
-            self.KEY_C: self._make_callback(lambda: self._on_toggle_visibility('C')),
-            self.KEY_V: self._make_callback(lambda: self._on_toggle_visibility('V')),
-        }
-        view.register_key_callbacks(callbacks)
-    
-    def _make_callback(self, handler: Callable) -> Callable:
-        """Wrap a handler in the Open3D callback signature."""
-        def callback(vis):
-            handler()
-            return False  # Continue event loop
-        return callback
-    
-    # =========================================================================
-    # Event Handlers (Actions)
-    # =========================================================================
-    
-    def _on_quit(self):
-        """Handle quit request."""
-        print("[Quit] Closing all windows...")
-        self._quit_requested = True
-    
-    def _on_spawn(self):
-        """Handle snapshot spawn (SPACE key)."""
-        if self._raycaster is None or self._raycasting_camera is None:
-            print("[Spawn] No raycaster or camera available")
-            return
-        
-        # Get current camera pose from camera view
-        pose = self._camera_view.get_current_camera_pose(check_changed=False)
-        if pose is not None:
-            position, look_at, up = pose
-        else:
-            position = self._raycasting_camera.position
-            look_at = self._raycasting_camera.look_at
-            up = self._raycasting_camera.up
-        
-        # Create high-resolution camera (4x)
-        original_width, original_height = self._raycasting_camera.resolution
-        new_width, new_height = int(original_width * 4), int(original_height * 4)
-        
-        highres_camera = PinholeCamera(
-            position=position,
-            look_at=look_at,
-            resolution=(new_width, new_height),
-            fov_degrees=self._raycasting_camera.fov_degrees,
-            up_hint=up
-        )
-        
-        # Raycast at high resolution
-        print(f"[Spawn] Raycasting at 4x resolution: {original_width}x{original_height} -> {new_width}x{new_height}")
-        hit_points, hit_normals = self._raycaster.cast_from_camera(highres_camera)
-        
-        if len(hit_points) == 0:
-            print("[Spawn] No hits from raycasting")
-            return
-        
-        # Transform to camera local frame
-        local_points, local_normals = AccumulatorState.transform_to_camera_frame(
-            hit_points, hit_normals, highres_camera.extrinsic_for_raycasting
-        )
-        
-        # Create point cloud
-        cloud = o3d.geometry.PointCloud()
-        cloud.points = o3d.utility.Vector3dVector(local_points)
-        cloud.normals = o3d.utility.Vector3dVector(local_normals)
-        
-        # Apply color
-        color = self._accumulator_state.get_current_preview_color()
-        color_name = self._accumulator_state.get_current_color_name()
-        cloud.paint_uniform_color(color)
-        
-        self._accumulator_state.increment_spawn_counter()
-        
-        # Add to accumulator (this triggers 'cloud_added' event)
-        index = self._accumulator_state.add_cloud(cloud)
-        
-        print(f"[Snapshot] #{self._accumulator_state.spawn_counter} ({color_name}): {len(cloud.points)} points")
-        
-        # Update live preview color
-        self._update_preview_color()
-    
-    def _on_switch_model(self):
-        """Handle model switch (F key)."""
-        if self._scene_state.model_count < 2:
-            print("[Model] No carousel configured or only one model available")
-            return
-        
-        old_model, new_model = self._scene_state.switch_to_next_model()
-        # The listener will handle the view updates
-    
-    def _on_register(self):
-        """Handle registration (G key)."""
-        if self._accumulator_state.num_clouds < 2:
-            print(f"[TEASER++] Need at least 2 snapshots (have {self._accumulator_state.num_clouds})")
-            return
-        
-        try:
-            total_time_ms = self._accumulator_state.perform_registration(verbose=True)
-            # The listener will handle the view refresh
-            print(f"           Check 'Accumulated Snapshots' window.")
-        except ValueError as e:
-            print(f"[TEASER++] {e}")
-    
-    def _on_toggle_display_mode(self):
-        """Handle display mode toggle (X key)."""
-        if self._accumulator_state.num_clouds == 0:
-            print("[Display] No snapshots to toggle")
-            return
-        
-        self._accumulator_state.toggle_downsampled_mode()
-        # The listener will handle the view refresh
-    
-    def _on_zoom_fit(self):
-        """Handle zoom to fit (Z key)."""
-        if self._accumulator_state.num_clouds == 0:
-            print("[Zoom] No snapshots to frame")
-            return
-        
-        all_points = self._accumulator_state.get_all_points()
-        if len(all_points) > 0:
-            self._accumulator_view.zoom_to_fit(all_points)
-            print(f"[Zoom] Fitted {self._accumulator_state.num_clouds} snapshots")
-    
-    def _on_delete_last(self):
-        """Handle delete last snapshot (DELETE key)."""
-        if self._accumulator_state.num_clouds == 0:
-            print("[Delete] No snapshots to remove")
-            return
-        
-        removed = self._accumulator_state.remove_last()
-        # The listener will handle the view refresh
-        
-        if removed is not None:
-            print(f"[Delete] Removed snapshot, {self._accumulator_state.num_clouds} remaining")
-            self._update_preview_color()
-    
-    def _on_toggle_visibility(self, key: str):
-        """Handle visibility toggle (M, C, V keys)."""
-        visible = self._scene_state.toggle_visibility(key)
-        # The listener will handle the view updates
-        
-        labels = {'M': 'mesh', 'C': 'camera', 'V': 'point cloud'}
-        print(f"[Toggle] {labels.get(key, key)}: {'ON' if visible else 'OFF'}")
+                self._input_handler.register_on_view(view)
     
     # =========================================================================
     # Model Event Listeners
@@ -627,6 +464,8 @@ class AppController:
     
     def _print_controls(self):
         """Print keyboard controls to console."""
+        from controller.input_handler import InputHandler
+        
         print("\n" + "=" * 60)
         print("  VISUALIZATION (MVC Controller)")
         print("=" * 60)
@@ -636,23 +475,40 @@ class AppController:
         print("    3. Accumulated Snapshots - all snapshots overlapping")
         print("-" * 60)
         print("  Controls (work in any window):")
-        print("    [M] Toggle mesh visibility")
-        print("    [C] Toggle camera visibility")
-        print("    [V] Toggle point cloud visibility")
         
+        # Get key help from InputHandler
+        key_help = InputHandler.get_key_help()
+        
+        # Group controls for better display
+        toggle_keys = ['M', 'C', 'V']
+        action_keys = ['SPACE', 'DEL', 'X', 'G', 'Z']
+        nav_keys = ['F']
+        system_keys = ['Q']
+        
+        # Print toggle controls
+        for key in toggle_keys:
+            if key in key_help:
+                print(f"    [{key}] {key_help[key]}")
+        
+        # Print navigation (model switch)
         if self._scene_state.model_count > 1:
             names = [name for name, _ in self._scene_state.models]
             current = self._scene_state.current_model_name
             print(f"    [F] Forward to next model (current: {current})")
             print(f"        Available: {', '.join(names)}")
         
-        print("    [SPACE] Take snapshot (4x resolution)")
-        print("    [DEL] Delete last snapshot")
-        print("    [X] Toggle full/downsampled display")
-        print("    [G] Global registration (TEASER++)")
-        print("    [Z] Zoom to fit (accumulator view)")
+        # Print action controls
+        for key in action_keys:
+            if key in key_help:
+                print(f"    [{key}] {key_help[key]}")
+        
         print("-" * 60)
-        print("    [Q] Quit")
+        
+        # Print system controls
+        for key in system_keys:
+            if key in key_help:
+                print(f"    [{key}] {key_help[key]}")
+        
         print("=" * 60)
 
 
