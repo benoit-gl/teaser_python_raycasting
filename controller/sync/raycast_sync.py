@@ -10,6 +10,7 @@ import numpy as np
 import open3d as o3d
 
 from camera import PinholeCamera
+from config import STARBURST_SEED
 
 if TYPE_CHECKING:
     from controller.app_controller import AppController
@@ -104,8 +105,12 @@ class RaycastSyncHandler:
             up_hint=up
         )
         
-        # Raycast
-        hit_points, hit_normals = ctrl.raycaster.cast_from_camera(new_camera)
+        # Raycast with dynamic seed for starburst preview
+        # Uses same seed calculation as spawn to preview what next snapshot will look like
+        dynamic_seed = STARBURST_SEED + ctrl.accumulator_state.num_clouds
+        hit_points, hit_normals = ctrl.raycaster.cast_from_camera(
+            new_camera, starburst_seed=dynamic_seed
+        )
         
         point_cloud = ctrl.point_cloud
         if len(hit_points) > 0:

@@ -66,7 +66,9 @@ class MeshRaycaster:
     def cast_from_camera(
         self,
         camera: PinholeCamera,
+        *,
         strategy: Optional[str] = None,
+        starburst_seed: Optional[int] = None,
         return_ray_info: bool = False
     ) -> Tuple[np.ndarray, np.ndarray]:
         """
@@ -76,6 +78,8 @@ class MeshRaycaster:
             camera: PinholeCamera to cast rays from (used for transform in starburst)
             strategy: Raycasting strategy ("viewport" or "starburst"). 
                      If None, uses RAYCASTING_STRATEGY from config.
+            starburst_seed: Random seed for starburst ray distribution.
+                           If None, uses STARBURST_SEED from config.
             return_ray_info: If True, also return (ray_origins, ray_directions)
         
         Returns:
@@ -95,7 +99,7 @@ class MeshRaycaster:
         if strategy == "viewport":
             return self._viewport_raycast(camera, return_ray_info)
         elif strategy == "starburst":
-            return self._starburst_raycast(camera, return_ray_info)
+            return self._starburst_raycast(camera, starburst_seed, return_ray_info)
         else:
             raise ValueError(f"Unknown raycasting strategy: {strategy}")
     
@@ -162,6 +166,7 @@ class MeshRaycaster:
     def _starburst_raycast(
         self,
         camera: PinholeCamera,
+        seed: Optional[int] = None,
         return_ray_info: bool = False
     ) -> Tuple[np.ndarray, np.ndarray]:
         """
@@ -175,6 +180,7 @@ class MeshRaycaster:
         
         Args:
             camera: PinholeCamera (used for transform reference, not ray origin)
+            seed: Random seed for ray distribution. If None, uses STARBURST_SEED.
             return_ray_info: If True, also return (ray_origins, ray_directions)
         
         Returns:
@@ -185,11 +191,15 @@ class MeshRaycaster:
             ray_origins: (M, 3) array of all ray origins
             ray_directions: (M, 3) array of all ray directions
         """
+        # Use provided seed or fall back to config default
+        actual_seed = seed if seed is not None else STARBURST_SEED
+        
         if DEBUG:
             print(f"  [DEBUG] Starburst raycast from mesh center: {self._mesh_center}")
+            print(f"  [DEBUG] Starburst seed: {actual_seed}")
         
         # Initialize RNG with deterministic seed
-        rng = np.random.default_rng(STARBURST_SEED)
+        rng = np.random.default_rng(actual_seed)
         
         # We'll collect all hits and rays
         all_hit_points = []
@@ -329,7 +339,9 @@ class MeshRaycaster:
     def generate_point_cloud(
         self,
         camera: PinholeCamera,
+        *,
         strategy: Optional[str] = None,
+        starburst_seed: Optional[int] = None,
         voxel_size: Optional[float] = 0.001,
         verbose: bool = True
     ) -> o3d.geometry.PointCloud:
@@ -340,6 +352,8 @@ class MeshRaycaster:
             camera: PinholeCamera to cast rays from
             strategy: Raycasting strategy ("viewport" or "starburst").
                      If None, uses RAYCASTING_STRATEGY from config.
+            starburst_seed: Random seed for starburst ray distribution.
+                           If None, uses STARBURST_SEED from config.
             voxel_size: Voxel size for downsampling (None to skip)
             verbose: Print progress information
         
@@ -356,8 +370,12 @@ class MeshRaycaster:
                       f"({camera.width * camera.height} rays)")
             else:
                 print(f"  Target points: {TARGET_NUM_POINTS}")
+                if starburst_seed is not None:
+                    print(f"  Seed: {starburst_seed}")
         
-        hit_points, hit_normals = self.cast_from_camera(camera, strategy=strategy)
+        hit_points, hit_normals = self.cast_from_camera(
+            camera, strategy=strategy, starburst_seed=starburst_seed
+        )
         
         if verbose:
             print(f"  Hits: {len(hit_points)}")

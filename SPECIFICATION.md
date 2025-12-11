@@ -226,13 +226,14 @@ MeshRaycaster(mesh: o3d.geometry.TriangleMesh)
 
 **Methods:**
 
-##### `cast_from_camera(camera, strategy=None, return_ray_info=False)`
+##### `cast_from_camera(camera, *, strategy=None, starburst_seed=None, return_ray_info=False)`
 
 Cast rays and return hit data using the specified strategy.
 
 - **Input:**
   - `camera`: `PinholeCamera` reference (used for transform in starburst mode)
   - `strategy`: `"viewport"` or `"starburst"` (None uses config default)
+  - `starburst_seed`: Random seed for starburst (None uses `STARBURST_SEED` config)
   - `return_ray_info`: If True, also return ray origins/directions
 - **Output:**
   - `hit_points`: `ndarray[N, 3]` - Intersection points
@@ -252,16 +253,17 @@ Cast rays and return hit data using the specified strategy.
 - All mesh surfaces are double-sided
 - Multiple intersections per ray are collected
 - Uses uniform spherical sampling (inverse CDF method) to avoid pole concentration
-- Deterministic via `STARBURST_SEED` config
+- Seed can be varied per-call for different patterns (e.g., `STARBURST_SEED + snapshot_index`)
 - Stops when `TARGET_NUM_POINTS` intersections are reached
 
-##### `generate_point_cloud(camera, strategy=None, voxel_size=0.001, verbose=True)`
+##### `generate_point_cloud(camera, *, strategy=None, starburst_seed=None, voxel_size=0.001, verbose=True)`
 
 Generate point cloud from camera raycasting.
 
 - **Input:**
   - `camera`: `PinholeCamera`
   - `strategy`: `"viewport"` or `"starburst"` (None uses config default)
+  - `starburst_seed`: Random seed for starburst (None uses `STARBURST_SEED` config)
   - `voxel_size`: Downsampling voxel size (None to skip)
   - `verbose`: Print progress
 - **Output:**

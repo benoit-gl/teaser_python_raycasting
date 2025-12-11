@@ -8,7 +8,7 @@ import open3d as o3d
 
 from controller.commands.base import Command
 from camera import PinholeCamera
-from config import SPAWN_RESOLUTION_MULTIPLIER
+from config import SPAWN_RESOLUTION_MULTIPLIER, STARBURST_SEED
 from utils import transform_to_camera_frame
 
 
@@ -66,8 +66,15 @@ class SpawnCommand(Command):
         )
         
         # Raycast at high resolution
+        # Use dynamic seed for starburst: base seed + current accumulator size
+        # This ensures each snapshot gets a unique ray pattern
+        accumulator = ctrl.accumulator_state
+        dynamic_seed = STARBURST_SEED + accumulator.num_clouds
+        
         print(f"[Spawn] Raycasting at {multiplier}x resolution: {original_width}x{original_height} -> {new_width}x{new_height}")
-        hit_points, hit_normals = ctrl.raycaster.cast_from_camera(highres_camera)
+        hit_points, hit_normals = ctrl.raycaster.cast_from_camera(
+            highres_camera, starburst_seed=dynamic_seed
+        )
         
         if len(hit_points) == 0:
             print("[Spawn] No hits from raycasting")
@@ -84,7 +91,6 @@ class SpawnCommand(Command):
         cloud.normals = o3d.utility.Vector3dVector(local_normals)
         
         # Apply color (get color BEFORE incrementing counter)
-        accumulator = ctrl.accumulator_state
         color = accumulator.preview_color
         color_name = accumulator.preview_color_name
         cloud.paint_uniform_color(color)
