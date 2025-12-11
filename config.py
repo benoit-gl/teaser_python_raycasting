@@ -64,6 +64,23 @@ TEASER_VOXEL_SIZE = 0.01           # Voxel size for FPFH feature computation
 TEASER_DOWNSAMPLE_SAMPLES = 2000   # Number of samples for downsampling in registration
 SPAWN_RESOLUTION_MULTIPLIER = 4    # Resolution multiplier for high-res snapshots
 
+# TEASER++ solver parameters
+TEASER_CBAR2 = 1.0                       # cbar^2 for truncated least squares
+TEASER_ROTATION_GNC_FACTOR = 1.4         # GNC factor for rotation estimation
+TEASER_ROTATION_MAX_ITERATIONS = 10000   # Max iterations for rotation solver
+TEASER_ROTATION_COST_THRESHOLD = 1e-16   # Convergence threshold for rotation
+
+# FPFH feature extraction
+FPFH_NORMAL_RADIUS_MULTIPLIER = 2    # Normal estimation radius = voxel_size * this
+FPFH_NORMAL_MAX_NN = 30              # Max neighbors for normal estimation
+FPFH_FEATURE_RADIUS_MULTIPLIER = 5   # Feature radius = voxel_size * this
+FPFH_FEATURE_MAX_NN = 100            # Max neighbors for feature computation
+
+# ICP refinement parameters
+ICP_DISTANCE_MULTIPLIER = 3.0   # Max correspondence distance = voxel_size * this
+ICP_MAX_ITERATIONS = 30         # Maximum ICP iterations
+ICP_MIN_FITNESS = 0.3           # Minimum fitness to accept ICP (else keep TEASER++)
+
 
 # =============================================================================
 # Tolerances

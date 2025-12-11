@@ -5,7 +5,7 @@ Shows all captured snapshots overlapping in a common reference frame,
 with support for downsampled display mode and zoom-to-fit functionality.
 """
 
-from typing import List, Optional
+from typing import List, Optional, Union
 import numpy as np
 import open3d as o3d
 
@@ -59,13 +59,29 @@ class AccumulatorView(BaseView):
             point_size=point_size if point_size is not None else POINT_SIZE / 2
         )
         
-        # Track display clouds separately from named geometries
-        self._display_clouds: List[o3d.geometry.PointCloud] = []
+        # Track display geometries separately from named geometries
+        # Can be PointCloud or TriangleMesh
+        self._display_geometries: List[Union[o3d.geometry.PointCloud, o3d.geometry.TriangleMesh]] = []
     
     @property
     def display_cloud_count(self) -> int:
-        """Get the number of display clouds currently shown."""
-        return len(self._display_clouds)
+        """Get the number of display geometries currently shown."""
+        return len(self._display_geometries)
+    
+    def add_display_geometry(
+        self,
+        geometry: Union[o3d.geometry.PointCloud, o3d.geometry.TriangleMesh],
+        reset_bounding_box: bool = False
+    ):
+        """
+        Add a geometry (point cloud or mesh) to the display.
+        
+        Args:
+            geometry: Point cloud or triangle mesh to add
+            reset_bounding_box: Whether to reset the view bounding box
+        """
+        self._display_geometries.append(geometry)
+        self._vis.add_geometry(geometry, reset_bounding_box=reset_bounding_box)
     
     def add_display_cloud(
         self,
@@ -73,34 +89,40 @@ class AccumulatorView(BaseView):
         reset_bounding_box: bool = False
     ):
         """
-        Add a point cloud to the display.
+        Add a point cloud to the display (backward compatibility).
         
         Args:
             cloud: Point cloud to add
             reset_bounding_box: Whether to reset the view bounding box
         """
-        self._display_clouds.append(cloud)
-        self._vis.add_geometry(cloud, reset_bounding_box=reset_bounding_box)
+        self.add_display_geometry(cloud, reset_bounding_box)
+    
+    def clear_display_geometries(self):
+        """Remove all display geometries from the view."""
+        for geom in self._display_geometries:
+            self._vis.remove_geometry(geom, reset_bounding_box=False)
+        self._display_geometries.clear()
     
     def clear_display_clouds(self):
-        """Remove all display clouds from the view."""
-        for cloud in self._display_clouds:
-            self._vis.remove_geometry(cloud, reset_bounding_box=False)
-        self._display_clouds.clear()
+        """Remove all display clouds from the view (backward compatibility)."""
+        self.clear_display_geometries()
     
-    def refresh_display(self, clouds: List[o3d.geometry.PointCloud]):
+    def refresh_display(
+        self,
+        geometries: List[Union[o3d.geometry.PointCloud, o3d.geometry.TriangleMesh]]
+    ):
         """
-        Replace all display clouds with new ones.
+        Replace all display geometries with new ones.
         
         Args:
-            clouds: List of point clouds to display
+            geometries: List of point clouds or meshes to display
         """
-        # Remove old clouds
-        self.clear_display_clouds()
+        # Remove old geometries
+        self.clear_display_geometries()
         
-        # Add new clouds
-        for cloud in clouds:
-            self.add_display_cloud(cloud, reset_bounding_box=False)
+        # Add new geometries
+        for geom in geometries:
+            self.add_display_geometry(geom, reset_bounding_box=False)
     
     def zoom_to_fit(self, all_points: np.ndarray):
         """

@@ -1,34 +1,38 @@
 """
-ToggleDisplayModeCommand - Toggle between full and downsampled display.
+ToggleDisplayModeCommand - Cycle through display modes.
 
-Switches the accumulator view between showing full point clouds
-and downsampled versions for better performance.
+Switches the accumulator view between:
+- Full point clouds
+- Downsampled point clouds
+- Mesh reconstruction
 """
 
 from controller.commands.base import Command
+from model import DisplayMode
 
 
 class ToggleDisplayModeCommand(Command):
     """
-    Command to toggle between full and downsampled display mode.
+    Command to cycle through display modes: FULL -> DOWNSAMPLED -> MESH -> FULL.
     
-    In downsampled mode:
-    - Previous clouds are merged and decimated (shown in white)
-    - Latest cloud keeps its original color
-    
-    This improves performance when many snapshots are accumulated.
+    Modes:
+    - FULL: All point clouds shown with original colors
+    - DOWNSAMPLED: Previous clouds merged and decimated (white), latest keeps color
+    - MESH: Poisson surface reconstruction from all merged point clouds
     """
     
     def can_execute(self) -> bool:
-        """Check if there are snapshots to toggle display for."""
+        """Check if there are snapshots to cycle display for."""
         return self.controller.accumulator_state.num_clouds > 0
     
     def execute(self) -> None:
-        """Execute the toggle display mode command."""
+        """Execute the cycle display mode command."""
         if not self.can_execute():
-            print("[Display] No snapshots to toggle")
+            print("[Display] No snapshots to cycle")
             return
         
-        # Toggle mode - the listener will handle the view refresh
-        self.controller.accumulator_state.toggle_downsampled_mode()
+        # Cycle mode - the listener will handle the view refresh
+        new_mode = self.controller.accumulator_state.cycle_display_mode()
+        mode_name = new_mode.value.upper()
+        print(f"[Display] Mode: {mode_name}")
 

@@ -10,7 +10,7 @@ Orchestrates the MVC components:
 - Creates and manages services (RegistrationService)
 """
 
-from typing import List, Tuple, Optional, Dict
+from typing import List, Tuple, Optional, Dict, Union
 import numpy as np
 import open3d as o3d
 
@@ -20,9 +20,9 @@ from config import (
     TEASER_VOXEL_SIZE, TEASER_DOWNSAMPLE_SAMPLES,
     RAYCASTING_STRATEGY
 )
-from model import SceneState, AccumulatorState
+from model import SceneState, AccumulatorState, DisplayMode
 from view import SceneView, CameraPreviewView, AccumulatorView
-from visualization import CameraGeometries, get_downsampled_display, get_full_display
+from visualization import CameraGeometries, get_downsampled_display, get_full_display, get_mesh_display
 from raycasting import MeshRaycaster
 from controller.services import RegistrationService
 
@@ -91,8 +91,8 @@ class AppController:
         # The controller owns this mapping and handles all visibility changes
         self._toggle_geometries: Dict[str, List[o3d.geometry.Geometry3D]] = {}
         
-        # Display clouds currently in accumulator view
-        self._current_display_clouds: List[o3d.geometry.PointCloud] = []
+        # Display geometries currently in accumulator view (can be clouds or meshes)
+        self._current_display_geometries: List[Union[o3d.geometry.PointCloud, o3d.geometry.TriangleMesh]] = []
         
         # Raycasting strategy (initialized from config, can be changed at runtime)
         self._raycasting_strategy: str = RAYCASTING_STRATEGY
@@ -322,7 +322,13 @@ class AppController:
         elif event_type == 'cloud_removed':
             self._handle_cloud_removed()
         elif event_type == 'display_mode_changed':
-            self._handle_display_mode_changed(data['is_downsampled_mode'])
+            # Support both old format (is_downsampled_mode) and new format (display_mode)
+            if 'display_mode' in data:
+                self._handle_display_mode_changed(data['display_mode'])
+            elif 'is_downsampled_mode' in data:
+                # Backward compatibility
+                mode = DisplayMode.DOWNSAMPLED if data['is_downsampled_mode'] else DisplayMode.FULL
+                self._handle_display_mode_changed(mode)
         elif event_type == 'registration_complete':
             self._refresh_accumulator_display()
         elif event_type == 'cleared':
@@ -372,12 +378,13 @@ class AppController:
     
     def _handle_cloud_added(self, index: int, cloud: o3d.geometry.PointCloud):
         """Handle new cloud added to accumulator."""
-        if self._accumulator_state.is_downsampled_mode:
+        # If in downsampled or mesh mode, refresh entire display
+        if self._accumulator_state.display_mode != DisplayMode.FULL:
             self._refresh_accumulator_display()
         else:
             display = self._accumulator_state.get_transformed_cloud(index)
-            self._accumulator_view.add_display_cloud(display, reset_bounding_box=False)
-            self._current_display_clouds.append(display)
+            self._accumulator_view.add_display_geometry(display, reset_bounding_box=False)
+            self._current_display_geometries.append(display)
         
         # Auto-zoom on first cloud
         if self._accumulator_state.num_clouds == 1:
@@ -389,23 +396,33 @@ class AppController:
         """Handle cloud removed from accumulator."""
         self._refresh_accumulator_display()
     
-    def _handle_display_mode_changed(self, is_downsampled_mode: bool):
-        """Handle display mode toggle."""
+    def _handle_display_mode_changed(self, display_mode: DisplayMode):
+        """Handle display mode change."""
         self._refresh_accumulator_display()
         
-        total_pts = sum(len(c.points) for c in self._current_display_clouds)
-        mode = "DOWNSAMPLED" if is_downsampled_mode else "FULL"
-        print(f"[Display] {mode} mode ({total_pts:,} total points)")
+        mode_name = display_mode.value.upper()
+        if display_mode == DisplayMode.MESH:
+            total_faces = sum(len(m.triangles) for m in self._current_display_geometries if isinstance(m, o3d.geometry.TriangleMesh))
+            print(f"[Display] {mode_name} mode ({total_faces:,} total faces)")
+        else:
+            total_pts = sum(len(c.points) for c in self._current_display_geometries if isinstance(c, o3d.geometry.PointCloud))
+            print(f"[Display] {mode_name} mode ({total_pts:,} total points)")
     
     def _refresh_accumulator_display(self):
-        """Refresh the accumulator view with current clouds."""
-        if self._accumulator_state.is_downsampled_mode:
-            clouds = get_downsampled_display(self._accumulator_state)
-        else:
-            clouds = get_full_display(self._accumulator_state)
+        """Refresh the accumulator view with current display mode."""
+        display_mode = self._accumulator_state.display_mode
         
-        self._accumulator_view.refresh_display(clouds)
-        self._current_display_clouds = clouds
+        if display_mode == DisplayMode.MESH:
+            # Get current model mesh to copy its appearance
+            reference_mesh = self._scene_state.current_mesh
+            geometries = get_mesh_display(self._accumulator_state, reference_mesh=reference_mesh)
+        elif display_mode == DisplayMode.DOWNSAMPLED:
+            geometries = get_downsampled_display(self._accumulator_state)
+        else:  # DisplayMode.FULL
+            geometries = get_full_display(self._accumulator_state)
+        
+        self._accumulator_view.refresh_display(geometries)
+        self._current_display_geometries = geometries
     
     # =========================================================================
     # Camera Synchronization (delegated to sync handlers)

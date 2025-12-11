@@ -6,12 +6,20 @@ Display logic is handled in the view layer; registration is handled by
 RegistrationService in the controller layer.
 """
 
+from enum import Enum
 from typing import List, Optional, Tuple
 import numpy as np
 import open3d as o3d
 
 from config import TEASER_VOXEL_SIZE, TEASER_DOWNSAMPLE_SAMPLES
 from model.observable import Observable
+
+
+class DisplayMode(Enum):
+    """Display modes for the accumulator view."""
+    FULL = "full"
+    DOWNSAMPLED = "downsampled"
+    MESH = "mesh"
 
 
 class AccumulatorState(Observable):
@@ -31,7 +39,7 @@ class AccumulatorState(Observable):
         'cloud_added': When a new cloud is added (index, cloud)
         'cloud_removed': When the last cloud is removed (index, cloud)
         'registration_complete': When registration finishes (total_time_ms)
-        'display_mode_changed': When downsampled mode is toggled (is_downsampled_mode)
+        'display_mode_changed': When display mode is changed (display_mode)
         'cleared': When all clouds are cleared
     """
     
@@ -69,7 +77,7 @@ class AccumulatorState(Observable):
         self._teaser_voxel_size: float = teaser_voxel_size
         
         # Display mode state (used by view layer to decide how to render)
-        self._is_downsampled_mode: bool = False
+        self._display_mode: DisplayMode = DisplayMode.FULL
         self._downsample_n_samples: int = downsample_n_samples
     
     # =========================================================================
@@ -101,14 +109,24 @@ class AccumulatorState(Observable):
     # =========================================================================
     
     @property
+    def display_mode(self) -> DisplayMode:
+        """Get the current display mode."""
+        return self._display_mode
+    
+    @display_mode.setter
+    def display_mode(self, value: DisplayMode):
+        """Set the display mode."""
+        self._display_mode = value
+    
+    @property
     def is_downsampled_mode(self) -> bool:
-        """Check whether downsampled display mode is enabled."""
-        return self._is_downsampled_mode
+        """Check whether downsampled display mode is enabled (for backward compatibility)."""
+        return self._display_mode == DisplayMode.DOWNSAMPLED
     
     @is_downsampled_mode.setter
     def is_downsampled_mode(self, value: bool):
-        """Set the downsampled display mode."""
-        self._is_downsampled_mode = value
+        """Set the downsampled display mode (for backward compatibility)."""
+        self._display_mode = DisplayMode.DOWNSAMPLED if value else DisplayMode.FULL
     
     @property
     def downsample_n_samples(self) -> int:
@@ -309,19 +327,39 @@ class AccumulatorState(Observable):
     # Display Mode Toggle
     # =========================================================================
     
+    def cycle_display_mode(self) -> DisplayMode:
+        """
+        Cycle through display modes: FULL -> DOWNSAMPLED -> MESH -> FULL.
+        
+        Returns:
+            The new display mode
+            
+        Notifies:
+            'display_mode_changed' with display_mode
+        """
+        modes = [DisplayMode.FULL, DisplayMode.DOWNSAMPLED, DisplayMode.MESH]
+        current_idx = modes.index(self._display_mode) if self._display_mode in modes else 0
+        next_idx = (current_idx + 1) % len(modes)
+        self._display_mode = modes[next_idx]
+        self.notify('display_mode_changed', display_mode=self._display_mode)
+        return self._display_mode
+    
     def toggle_downsampled_mode(self) -> bool:
         """
-        Toggle between full and downsampled display mode.
+        Toggle between full and downsampled display mode (for backward compatibility).
         
         Returns:
             The new state of is_downsampled_mode
             
         Notifies:
-            'display_mode_changed' with is_downsampled_mode
+            'display_mode_changed' with display_mode
         """
-        self._is_downsampled_mode = not self._is_downsampled_mode
-        self.notify('display_mode_changed', is_downsampled_mode=self._is_downsampled_mode)
-        return self._is_downsampled_mode
+        if self._display_mode == DisplayMode.DOWNSAMPLED:
+            self._display_mode = DisplayMode.FULL
+        else:
+            self._display_mode = DisplayMode.DOWNSAMPLED
+        self.notify('display_mode_changed', display_mode=self._display_mode)
+        return self.is_downsampled_mode
     
     # =========================================================================
     # Transform Management (for use by RegistrationService)
@@ -375,6 +413,6 @@ class AccumulatorState(Observable):
         self._original_clouds.clear()
         self._cloud_transforms.clear()
         self._spawn_counter = 0
-        self._is_downsampled_mode = False
+        self._display_mode = DisplayMode.FULL
         self.notify('cleared')
 

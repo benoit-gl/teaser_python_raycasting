@@ -220,7 +220,7 @@ class InputHandler:
         action_descriptions = {
             'spawn': f'Take snapshot ({SPAWN_RESOLUTION_MULTIPLIER}x resolution)',
             'quit': 'Quit',
-            'toggle_display_mode': 'Toggle full/downsampled display',
+            'toggle_display_mode': 'Cycle display mode (full/downsampled/mesh)',
             'switch_model': 'Forward to next model',
             'register': 'Global registration (TEASER++)',
             'zoom_fit': 'Zoom to fit (accumulator view)',

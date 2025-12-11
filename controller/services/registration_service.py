@@ -9,6 +9,7 @@ service performs operations on that state.
 from typing import TYPE_CHECKING, List, Tuple
 import numpy as np
 
+import config
 from registration.downsampling import DownsampleMethod
 from registration.teaser import register_point_clouds
 
@@ -41,8 +42,8 @@ class RegistrationService:
     
     def __init__(
         self,
-        voxel_size: float = 0.01,
-        n_samples: int = 2000,
+        voxel_size: float = config.TEASER_VOXEL_SIZE,
+        n_samples: int = config.TEASER_DOWNSAMPLE_SAMPLES,
         downsample_method: DownsampleMethod = DownsampleMethod.FPS
     ):
         """

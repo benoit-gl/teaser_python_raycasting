@@ -15,6 +15,7 @@ from scipy.spatial import cKDTree
 import teaserpp_python
 
 from registration.downsampling import downsample_point_cloud, DownsampleMethod
+import config
 
 
 @dataclass
@@ -44,13 +45,15 @@ def extract_fpfh_features(pcd: o3d.geometry.PointCloud, voxel_size: float) -> np
     Returns:
         FPFH features as Nx33 numpy array
     """
-    radius_normal = voxel_size * 2
+    radius_normal = voxel_size * config.FPFH_NORMAL_RADIUS_MULTIPLIER
     pcd.estimate_normals(
-        o3d.geometry.KDTreeSearchParamHybrid(radius=radius_normal, max_nn=30))
+        o3d.geometry.KDTreeSearchParamHybrid(
+            radius=radius_normal, max_nn=config.FPFH_NORMAL_MAX_NN))
     
-    radius_feature = voxel_size * 5
+    radius_feature = voxel_size * config.FPFH_FEATURE_RADIUS_MULTIPLIER
     fpfh = o3d.pipelines.registration.compute_fpfh_feature(
-        pcd, o3d.geometry.KDTreeSearchParamHybrid(radius=radius_feature, max_nn=100))
+        pcd, o3d.geometry.KDTreeSearchParamHybrid(
+            radius=radius_feature, max_nn=config.FPFH_FEATURE_MAX_NN))
     return np.array(fpfh.data).T
 
 
@@ -102,7 +105,7 @@ def create_teaser_solver(noise_bound: float) -> teaserpp_python.RobustRegistrati
         Configured TEASER++ solver
     """
     solver_params = teaserpp_python.RobustRegistrationSolver.Params()
-    solver_params.cbar2 = 1.0
+    solver_params.cbar2 = config.TEASER_CBAR2
     solver_params.noise_bound = noise_bound
     solver_params.estimate_scaling = False
     solver_params.inlier_selection_mode = \
@@ -111,9 +114,9 @@ def create_teaser_solver(noise_bound: float) -> teaserpp_python.RobustRegistrati
         teaserpp_python.RobustRegistrationSolver.INLIER_GRAPH_FORMULATION.CHAIN
     solver_params.rotation_estimation_algorithm = \
         teaserpp_python.RobustRegistrationSolver.ROTATION_ESTIMATION_ALGORITHM.GNC_TLS
-    solver_params.rotation_gnc_factor = 1.4
-    solver_params.rotation_max_iterations = 10000
-    solver_params.rotation_cost_threshold = 1e-16
+    solver_params.rotation_gnc_factor = config.TEASER_ROTATION_GNC_FACTOR
+    solver_params.rotation_max_iterations = config.TEASER_ROTATION_MAX_ITERATIONS
+    solver_params.rotation_cost_threshold = config.TEASER_ROTATION_COST_THRESHOLD
     return teaserpp_python.RobustRegistrationSolver(solver_params)
 
 
@@ -154,13 +157,14 @@ def _get_solver_metrics(solver, num_correspondences: int) -> Tuple[int, int, int
 def register_point_clouds(
     ref_cloud: o3d.geometry.PointCloud,
     src_cloud: o3d.geometry.PointCloud,
-    voxel_size: float = 0.01,
-    n_samples: int = 500,
+    voxel_size: float = config.TEASER_VOXEL_SIZE,
+    n_samples: int = config.TEASER_DOWNSAMPLE_SAMPLES,
     downsample_method: DownsampleMethod = DownsampleMethod.FPS,
     noise_bound: Optional[float] = None,
     icp_refine: bool = True,
-    icp_distance_multiplier: float = 3.0,
-    icp_max_iteration: int = 30,
+    icp_distance_multiplier: float = config.ICP_DISTANCE_MULTIPLIER,
+    icp_max_iteration: int = config.ICP_MAX_ITERATIONS,
+    icp_min_fitness: float = config.ICP_MIN_FITNESS,
     verbose: bool = True
 ) -> RegistrationResult:
     """
@@ -171,7 +175,12 @@ def register_point_clouds(
     2. Extract FPFH features
     3. Find correspondences via mutual nearest neighbors
     4. Run TEASER++ robust registration
-    5. (Optional) Refine with point-to-plane ICP using TEASER++ as initialization
+    5. (Optional) Refine with robust point-to-plane ICP using TEASER++ as initialization
+    
+    The ICP refinement uses a TukeyLoss robust kernel to down-weight outliers,
+    making it more discriminating when point clouds have partial overlap (e.g., <75%).
+    Points that don't have good correspondences in the other cloud are automatically
+    given less influence on the final transformation.
     
     Args:
         ref_cloud: Reference point cloud (target)
@@ -180,6 +189,12 @@ def register_point_clouds(
         n_samples: Target number of points after downsampling
         downsample_method: Method for downsampling (default: FPS for determinism)
         noise_bound: Expected noise bound for TEASER++ (default: voxel_size)
+        icp_refine: If True, refine TEASER++ result with robust ICP
+        icp_distance_multiplier: Multiplier for max correspondence distance (default: 3.0)
+        icp_max_iteration: Maximum ICP iterations (default: 30)
+        icp_min_fitness: Minimum fitness to accept ICP result (default: 0.3).
+            If ICP fitness is below this threshold, the TEASER++ result is kept instead.
+            This prevents bad ICP convergence from overriding good TEASER++ estimates.
         verbose: If True, print progress and metrics
         
     Returns:
@@ -238,15 +253,23 @@ def register_point_clouds(
     transform[:3, :3] = solution.rotation
     transform[:3, 3] = solution.translation
     
-    # Optional fine alignment with point-to-plane ICP
+    # Optional fine alignment with robust point-to-plane ICP
+    # Uses TukeyLoss kernel to down-weight outliers from non-overlapping regions
     icp_fitness = None
     icp_rmse = None
+    icp_accepted = False
     if icp_refine:
         distance_threshold = icp_distance_multiplier * voxel_size
         icp_criteria = o3d.pipelines.registration.ICPConvergenceCriteria(
             max_iteration=icp_max_iteration
         )
-        icp_method = o3d.pipelines.registration.TransformationEstimationPointToPlane()
+        
+        # Use TukeyLoss robust kernel to handle partial overlap and outliers
+        # The kernel sigma is set to voxel_size - points with residuals much larger
+        # than this will have their influence reduced
+        robust_kernel = o3d.pipelines.registration.TukeyLoss(k=voxel_size)
+        icp_method = o3d.pipelines.registration.TransformationEstimationPointToPlane(robust_kernel)
+        
         icp_result = o3d.pipelines.registration.registration_icp(
             source=src_down,
             target=ref_down,
@@ -256,12 +279,16 @@ def register_point_clouds(
             criteria=icp_criteria
         )
 
-        # Adopt ICP refinement if it improves alignment; otherwise keep TEASER++.
-        transform = icp_result.transformation
         icp_fitness = icp_result.fitness
         icp_rmse = icp_result.inlier_rmse
-        solution.rotation = transform[:3, :3]
-        solution.translation = transform[:3, 3]
+        
+        # Only adopt ICP refinement if fitness exceeds threshold
+        # Low fitness indicates poor overlap or bad convergence - keep TEASER++ result
+        if icp_fitness >= icp_min_fitness:
+            transform = icp_result.transformation
+            solution.rotation = transform[:3, :3]
+            solution.translation = transform[:3, 3]
+            icp_accepted = True
 
     # Check validity (TEASER++ exposes .valid; keep True as fallback)
     is_valid = getattr(solution, 'valid', True)
@@ -273,9 +300,10 @@ def register_point_clouds(
         print(f"{solution.rotation}")
         print(f"[TEASER++] Translation: {solution.translation}")
         if icp_refine:
-            print(f"[ICP] distance thresh: {icp_distance_multiplier * voxel_size:.4f}, "
-                  f"max_iter: {icp_max_iteration}, "
-                  f"fitness: {icp_fitness:.4f}, rmse: {icp_rmse:.6f}")
+            status = "ACCEPTED" if icp_accepted else f"REJECTED (fitness < {icp_min_fitness})"
+            print(f"[ICP] Robust (TukeyLoss k={voxel_size:.4f}), "
+                  f"dist_thresh: {distance_threshold:.4f}, max_iter: {icp_max_iteration}")
+            print(f"[ICP] fitness: {icp_fitness:.4f}, rmse: {icp_rmse:.6f} -> {status}")
     
     return RegistrationResult(
         transform=transform,
