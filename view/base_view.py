@@ -264,6 +264,19 @@ class BaseView:
         """
         return self._vis.update_geometry(geometry)
     
+    def set_geometry_reference(self, name: str, geometry: o3d.geometry.Geometry3D) -> None:
+        """
+        Update the internal reference for a named geometry without modifying the visualizer.
+        
+        Use this when you've already updated the visualizer directly and need to
+        keep the internal tracking in sync.
+        
+        Args:
+            name: Name of the geometry to update
+            geometry: The new geometry object
+        """
+        self._geometries[name] = geometry
+    
     def clear_geometries(self):
         """Remove all tracked geometries from the view."""
         for name in list(self._geometries.keys()):

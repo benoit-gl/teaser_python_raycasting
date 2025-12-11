@@ -177,16 +177,19 @@ class SceneState(Observable):
         Returns:
             New visibility state
             
+        Raises:
+            KeyError: If key is not a valid toggle key
+            
         Notifies:
             'visibility_changed' with key and visible
         """
         key = key.upper()
-        if key in self._visibility:
-            new_visible = not self._visibility[key]
-            self._visibility[key] = new_visible
-            self.notify('visibility_changed', key=key, visible=new_visible)
-            return new_visible
-        return True
+        if key not in self._visibility:
+            raise KeyError(f"Unknown toggle key: '{key}'. Valid keys: {list(self._visibility.keys())}")
+        new_visible = not self._visibility[key]
+        self._visibility[key] = new_visible
+        self.notify('visibility_changed', key=key, visible=new_visible)
+        return new_visible
     
     def get_all_visibility(self) -> Dict[str, bool]:
         """Get a copy of all visibility states."""

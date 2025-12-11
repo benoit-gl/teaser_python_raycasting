@@ -29,10 +29,35 @@ teaser_python_raycasting/
 │   ├── __init__.py
 │   └── raycaster.py             # MeshRaycaster class
 │
+├── model/
+│   ├── __init__.py
+│   ├── observable.py            # Observable base class
+│   ├── scene_state.py           # SceneState model
+│   └── accumulator_state.py     # AccumulatorState model
+│
+├── view/
+│   ├── __init__.py
+│   ├── base_view.py             # BaseView abstract class
+│   ├── scene_view.py            # SceneView - main viewport
+│   ├── camera_preview_view.py   # CameraPreviewView - camera POV
+│   └── accumulator_view.py      # AccumulatorView - snapshots
+│
+├── controller/
+│   ├── __init__.py
+│   ├── app_controller.py        # AppController - main orchestrator
+│   ├── input_handler.py         # InputHandler - key bindings
+│   ├── commands/                # Command classes
+│   └── sync/                    # Sync handlers
+│
+├── registration/
+│   ├── __init__.py
+│   ├── downsampling.py          # Downsampling utilities
+│   └── teaser.py                # TEASER++ registration
+│
 └── visualization/
     ├── __init__.py
     ├── camera_geometry.py       # Camera frustum/marker creation
-    └── dual_viewer.py           # MultiViewer class
+    └── accumulator_display.py   # Accumulator display helpers
 ```
 
 ### Module Dependencies
@@ -40,10 +65,11 @@ teaser_python_raycasting/
 ```
 main.py
     ├── config (constants)
-    ├── geometry_data.load_teapot
+    ├── geometry_data (load_teapot, load_bunny)
     ├── camera.PinholeCamera
     ├── raycasting.MeshRaycaster
-    └── visualization.MultiViewer, create_camera_geometries
+    ├── visualization.create_camera_geometries
+    └── controller.AppController
 
 camera/pinhole.py
     ├── config.DEFAULT_FOV_DEGREES
@@ -54,10 +80,19 @@ raycasting/raycaster.py
     ├── config.DEBUG
     └── open3d (RaycastingScene)
 
-visualization/dual_viewer.py
-    ├── camera.PinholeCamera
-    ├── config (window settings)
-    └── open3d (Visualizer)
+model/scene_state.py
+    └── model.Observable
+
+model/accumulator_state.py
+    ├── model.Observable
+    ├── config (TEASER settings)
+    └── registration (downsampling, teaser)
+
+controller/app_controller.py
+    ├── model (SceneState, AccumulatorState)
+    ├── view (SceneView, CameraPreviewView, AccumulatorView)
+    ├── config (viewport settings)
+    └── raycasting.MeshRaycaster
 
 visualization/camera_geometry.py
     ├── camera.PinholeCamera
@@ -87,8 +122,9 @@ visualization/camera_geometry.py
 | Constant | Value | Description |
 |----------|-------|-------------|
 | `DEFAULT_NUM_RAYS` | `5000` | Target number of rays |
-| `DEFAULT_CAMERA_DISTANCE` | `0.5` | Base distance from object center |
 | `DEFAULT_FOV_DEGREES` | `60` | Camera field of view |
+| `RAYCASTING_CAMERA_POSITION` | `[0.5, -0.5, 0.1]` | Camera position |
+| `RAYCASTING_CAMERA_TARGET` | `[0.0, 0.0, 0.0]` | Camera look-at target |
 
 #### Visualization
 
@@ -238,36 +274,34 @@ Batch creation for multiple cameras.
 
 ---
 
-### 5. visualization/dual_viewer.py
+### 5. View Layer (view/)
 
-**Purpose:** Synchronized dual-window visualization.
+**Purpose:** MVC View components for Open3D visualization.
 
-#### Class: `MultiViewer`
+#### Class: `BaseView`
 
-Shows three windows simultaneously:
-1. **Main View** - External perspective of scene
-2. **Camera View** - What the raycasting camera sees
-3. **Accumulator View** - The accumulated snapshots; registration view
+Abstract base class providing common Open3D visualizer functionality.
 
-**Methods:**
+#### Class: `SceneView` (extends BaseView)
 
-##### `set_main_view(geometries, toggles=None, title, width, height)`
+Main viewport showing the scene from an external perspective.
 
-Configure main view window.
+- Displays mesh, point cloud, and camera visualization geometries
+- Supports initial camera positioning
 
-- `geometries`: List of all geometries
-- `toggles`: Dict mapping key chars to geometry lists, e.g., `{'M': [mesh], 'C': camera_geoms}`
+#### Class: `CameraPreviewView` (extends BaseView)
 
-##### `set_camera_view(camera, geometries, title, scale)`
+Shows the scene from the raycasting camera's perspective.
 
-Configure camera view window.
+- Supports camera pose extraction for sync
+- Scaled window size for better visibility
 
-- `camera`: `PinholeCamera` whose viewpoint to use
-- `scale`: Window scale factor (camera resolution is typically low)
+#### Class: `AccumulatorView` (extends BaseView)
 
-##### `run()`
+Displays accumulated point cloud snapshots.
 
-Run shared event loop. Closing either window exits.
+- Supports dynamic add/remove of clouds
+- Zoom-to-fit functionality
 
 ---
 
@@ -330,16 +364,20 @@ Open3D legacy visualizer configuration.
 
 ## User Interaction
 
-### Keyboard Controls (Main View)
+### Keyboard Controls (All Views)
 
 | Key | Action |
 |-----|--------|
 | `M` | Toggle mesh visibility |
 | `C` | Toggle camera visibility |
-| `P` | Toggle point cloud visibility |
-| `SPACE` | Raycast at 4x resolution to new window (snapshot) |
-| `R` | Perform TEASER++ registration on accumulated snapshots |
-| `Q` / `ESC` | Quit |
+| `V` | Toggle point cloud visibility |
+| `F` | Forward to next model (carousel) |
+| `SPACE` | Take snapshot at 4x resolution |
+| `DEL` | Delete last snapshot |
+| `X` | Toggle full/downsampled display |
+| `G` | Global registration (TEASER++) |
+| `Z` | Zoom to fit (accumulator view) |
+| `Q` | Quit |
 
 ### Mouse Controls
 

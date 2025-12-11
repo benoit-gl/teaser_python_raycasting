@@ -313,7 +313,7 @@ class AppController:
         if mesh_visible:
             self._scene_view.visualizer.remove_geometry(old_mesh, reset_bounding_box=False)
             self._scene_view.visualizer.add_geometry(new_mesh, reset_bounding_box=False)
-        self._scene_view._geometries['mesh'] = new_mesh
+        self._scene_view.set_geometry_reference('mesh', new_mesh)
         self._toggle_geometries['M'] = [new_mesh]
         
         # Update camera view

@@ -2,7 +2,7 @@
 Camera visualization geometry - creates 3D representations of cameras.
 """
 
-from typing import List
+from typing import List, Optional
 import numpy as np
 import open3d as o3d
 
@@ -13,7 +13,7 @@ from config import CAMERA_COLOR
 def create_camera_frustum(
     camera: PinholeCamera,
     scale: float = 0.03,
-    color: List[float] = None
+    color: Optional[List[float]] = None
 ) -> o3d.geometry.LineSet:
     """
     Create a wireframe frustum showing the camera's field of view.
@@ -78,7 +78,7 @@ def create_camera_frustum(
 def create_camera_marker(
     camera: PinholeCamera,
     scale: float = 0.015,
-    color: List[float] = None
+    color: Optional[List[float]] = None
 ) -> List[o3d.geometry.Geometry3D]:
     """
     Create a small sphere and direction line at camera position.
@@ -117,7 +117,7 @@ def create_camera_geometries(
     cameras: List[PinholeCamera],
     frustum_scale: float = 0.02,
     marker_scale: float = 0.015,
-    color: List[float] = None
+    color: Optional[List[float]] = None
 ) -> List[o3d.geometry.Geometry3D]:
     """
     Create visualization geometries for multiple cameras.

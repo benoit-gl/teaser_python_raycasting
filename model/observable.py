@@ -63,7 +63,10 @@ class Observable:
             **data: Additional data to pass to listeners
         """
         for listener in self._listeners:
-            listener(event_type, **data)
+            try:
+                listener(event_type, **data)
+            except Exception as e:
+                print(f"Warning: Listener error for '{event_type}': {e}")
     
     def clear_listeners(self) -> None:
         """Remove all registered listeners."""

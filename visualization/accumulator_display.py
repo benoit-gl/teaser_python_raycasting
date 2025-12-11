@@ -82,21 +82,3 @@ def get_full_display(accumulator: 'AccumulatorState') -> List[o3d.geometry.Point
     return accumulator.get_all_transformed_clouds()
 
 
-def get_display_for_mode(accumulator: 'AccumulatorState') -> List[o3d.geometry.PointCloud]:
-    """
-    Get display clouds based on the current display mode.
-    
-    Convenience function that checks accumulator.show_downsampled and
-    returns the appropriate display.
-    
-    Args:
-        accumulator: The AccumulatorState containing the clouds
-        
-    Returns:
-        List of point clouds for the current display mode
-    """
-    if accumulator.show_downsampled:
-        return get_downsampled_display(accumulator)
-    else:
-        return get_full_display(accumulator)
-
