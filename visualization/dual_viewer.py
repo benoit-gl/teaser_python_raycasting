@@ -18,9 +18,10 @@ from config import (
     POINT_SIZE, LINE_WIDTH, CAMERA_VIEW_POINT_SIZE
 )
 from visualization.camera_geometry import create_camera_frustum, create_camera_marker
-from registration import DownsampleMethod, PointCloudAccumulator
+from visualization.accumulator_display import get_downsampled_display, get_full_display
+from registration import DownsampleMethod
 from raycasting import MeshRaycaster
-from model import SceneState
+from model import SceneState, AccumulatorState
 
 
 class MultiViewer:
@@ -66,7 +67,7 @@ class MultiViewer:
         self._accumulator_view: Optional[o3d.visualization.VisualizerWithKeyCallback] = None
         
         # Point cloud accumulator for managing snapshots
-        self._accumulator: PointCloudAccumulator = PointCloudAccumulator()
+        self._accumulator: AccumulatorState = AccumulatorState()
         
         # What's currently displayed in the accumulator visualizer
         self._current_display_geoms: List[o3d.geometry.PointCloud] = []
@@ -202,7 +203,7 @@ class MultiViewer:
         
         # Transform points to camera local frame
         # In camera frame: camera at origin, looking along +Z, up is +Y
-        local_points, local_normals = PointCloudAccumulator.transform_to_camera_frame(
+        local_points, local_normals = AccumulatorState.transform_to_camera_frame(
             hit_points, hit_normals, highres_camera.extrinsic_for_raycasting
         )
         
@@ -589,7 +590,7 @@ class MultiViewer:
             self._refresh_accumulator_display()
         else:
             # Full mode: add individual cloud (computed on demand)
-            display = self._accumulator.get_display_cloud(index)
+            display = self._accumulator.get_transformed_cloud(index)
             self._accumulator_view.add_geometry(display, reset_bounding_box=False)
             self._current_display_geoms.append(display)
         
@@ -900,14 +901,14 @@ class MultiViewer:
             return
         
         if self._accumulator.show_downsampled:
-            # Downsampled mode: get pre-built downsampled clouds from accumulator
-            geoms = self._accumulator.get_downsampled_display()
+            # Downsampled mode: use display helper function
+            geoms = get_downsampled_display(self._accumulator)
             for geom in geoms:
                 self._accumulator_view.add_geometry(geom, reset_bounding_box=False)
                 self._current_display_geoms.append(geom)
         else:
-            # Full mode: add all display clouds (computed on demand)
-            for display in self._accumulator.get_full_display():
+            # Full mode: use display helper function
+            for display in get_full_display(self._accumulator):
                 self._accumulator_view.add_geometry(display, reset_bounding_box=False)
                 self._current_display_geoms.append(display)
     

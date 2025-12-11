@@ -6,6 +6,7 @@ Provides observable state classes that notify listeners when data changes.
 
 from model.observable import Observable
 from model.scene_state import SceneState
+from model.accumulator_state import AccumulatorState
 
-__all__ = ['Observable', 'SceneState']
+__all__ = ['Observable', 'SceneState', 'AccumulatorState']
 
