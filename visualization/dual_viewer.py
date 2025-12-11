@@ -18,8 +18,9 @@ from config import (
     POINT_SIZE, LINE_WIDTH, CAMERA_VIEW_POINT_SIZE
 )
 from visualization.camera_geometry import create_camera_frustum, create_camera_marker
-from registration import downsample_point_cloud, DownsampleMethod, PointCloudAccumulator
+from registration import DownsampleMethod, PointCloudAccumulator
 from raycasting import MeshRaycaster
+from model import SceneState
 
 
 class MultiViewer:
@@ -44,9 +45,11 @@ class MultiViewer:
     def __init__(self):
         self._main_view: Optional[o3d.visualization.VisualizerWithKeyCallback] = None
         self._camera_view: Optional[o3d.visualization.VisualizerWithKeyCallback] = None
-        self._toggle_states: Dict[str, bool] = {}
         self._toggle_geometries: Dict[str, List] = {}
         self._quit_requested: bool = False
+        
+        # Scene state (model carousel, visibility toggles)
+        self._scene_state: SceneState = SceneState()
         
         # Camera sync state
         self._raycasting_camera: Optional[PinholeCamera] = None
@@ -67,10 +70,6 @@ class MultiViewer:
         
         # What's currently displayed in the accumulator visualizer
         self._current_display_geoms: List[o3d.geometry.PointCloud] = []
-        
-        # Model carousel state
-        self._models: List[tuple] = []  # List of (name, mesh) tuples
-        self._current_model_index: int = 0
     
     def _get_current_preview_color(self) -> tuple:
         """Get the color that will be used for the next spawn (and shown in live preview)."""
@@ -160,7 +159,7 @@ class MultiViewer:
     def _setup_toggle(self, key: str, geometries: List[o3d.geometry.Geometry3D]):
         """Store toggle configuration (actual registration happens in _register_global_callbacks)."""
         group_name = key.upper()
-        self._toggle_states[group_name] = True
+        self._scene_state.set_visibility(group_name, True)
         self._toggle_geometries[group_name] = geometries
     
     def _spawn_point_cloud_window(self):
@@ -289,27 +288,26 @@ class MultiViewer:
             models: List of (name, mesh) tuples
             current_index: Starting index in the carousel
         """
-        self._models = models
-        self._current_model_index = current_index
+        self._scene_state.set_models(models, current_index)
         # Note: F key for model switching is registered via _register_global_callbacks
     
     def _switch_to_next_model(self):
         """Switch to the next model in the carousel."""
-        if len(self._models) < 2:
+        if self._scene_state.model_count < 2:
             print("[Model] No carousel configured or only one model available")
             return
         
-        # Get current and next model
-        old_index = self._current_model_index
-        new_index = (old_index + 1) % len(self._models)
+        # Get current and next model via SceneState
+        old_model, new_model = self._scene_state.switch_to_next_model()
+        if old_model is None or new_model is None:
+            return
         
-        old_name, old_mesh = self._models[old_index]
-        new_name, new_mesh = self._models[new_index]
-        
-        self._current_model_index = new_index
+        old_name, old_mesh = old_model
+        new_name, new_mesh = new_model
+        new_index = self._scene_state.current_model_index
         
         # Check if mesh is currently visible
-        mesh_visible = self._toggle_states.get('M', True)
+        mesh_visible = self._scene_state.mesh_visible
         
         # Update main view: remove old mesh, add new mesh
         if self._main_view is not None:
@@ -364,7 +362,7 @@ class MultiViewer:
                 if self._camera_view is not None:
                     self._camera_view.update_geometry(self._point_cloud)
         
-        print(f"[Model] Switched: {old_name} -> {new_name} ({new_index + 1}/{len(self._models)})")
+        print(f"[Model] Switched: {old_name} -> {new_name} ({new_index + 1}/{self._scene_state.model_count})")
 
     def set_camera_view(
         self,
@@ -478,7 +476,7 @@ class MultiViewer:
             return
         
         # Check if camera geometries are currently visible
-        camera_visible = self._toggle_states.get('C', True)
+        camera_visible = self._scene_state.camera_visible
         
         # Create a temporary camera with the new pose
         temp_camera = PinholeCamera(
@@ -1008,8 +1006,7 @@ class MultiViewer:
                 def callback(v):
                     if self._main_view is None:
                         return False
-                    self._toggle_states[name] = not self._toggle_states[name]
-                    visible = self._toggle_states[name]
+                    visible = self._scene_state.toggle_visibility(name)
                     
                     for geom in geometries:
                         if visible:
@@ -1095,16 +1092,17 @@ class MultiViewer:
         print("  Controls (work in any window):")
         
         # Toggle controls (affect Main View)
-        if self._toggle_states:
+        visibility = self._scene_state.get_all_visibility()
+        if visibility:
             key_labels = {'C': 'camera', 'M': 'mesh', 'V': 'point cloud'}
-            for key in sorted(self._toggle_states.keys()):
+            for key in sorted(visibility.keys()):
                 label = key_labels.get(key, key.lower())
                 print(f"    [{key}] Toggle {label} visibility (Main View)")
         
         # Model switching
-        if len(self._models) > 1:
-            model_names = [name for name, _ in self._models]
-            current_name = self._models[self._current_model_index][0]
+        if self._scene_state.model_count > 1:
+            model_names = [name for name, _ in self._scene_state.models]
+            current_name = self._scene_state.current_model_name
             print(f"    [F] Forward to next model (current: {current_name})")
             print(f"        Available: {', '.join(model_names)}")
         
