@@ -23,7 +23,7 @@ from config import (
 from geometry_data import load_teapot, load_bunny
 from camera import PinholeCamera
 from raycasting import MeshRaycaster
-from visualization import create_camera_geometries, DualViewer
+from visualization import create_camera_geometries, MultiViewer
 
 
 def main():
@@ -94,7 +94,7 @@ def main():
     camera_geoms = create_camera_geometries([camera], frustum_scale=0.02, marker_scale=0.015)
     
     # Set up dual viewer
-    viewer = DualViewer()
+    viewer = MultiViewer()
     
     # Main view: all geometries with toggles (start with current mesh only)
     all_geometries = [point_cloud, current_mesh] + camera_geoms

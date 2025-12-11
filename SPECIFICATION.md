@@ -32,7 +32,7 @@ teaser_python_raycasting/
 └── visualization/
     ├── __init__.py
     ├── camera_geometry.py       # Camera frustum/marker creation
-    └── dual_viewer.py           # DualViewer class
+    └── dual_viewer.py           # MultiViewer class
 ```
 
 ### Module Dependencies
@@ -43,7 +43,7 @@ main.py
     ├── geometry_data.load_teapot
     ├── camera.PinholeCamera
     ├── raycasting.MeshRaycaster
-    └── visualization.DualViewer, create_camera_geometries
+    └── visualization.MultiViewer, create_camera_geometries
 
 camera/pinhole.py
     ├── config.DEFAULT_FOV_DEGREES
@@ -242,11 +242,12 @@ Batch creation for multiple cameras.
 
 **Purpose:** Synchronized dual-window visualization.
 
-#### Class: `DualViewer`
+#### Class: `MultiViewer`
 
-Shows two windows simultaneously:
+Shows three windows simultaneously:
 1. **Main View** - External perspective of scene
 2. **Camera View** - What the raycasting camera sees
+3. **Accumulator View** - The accumulated snapshots; registration view
 
 **Methods:**
 
@@ -307,7 +308,7 @@ Similar to teapot, for Stanford bunny mesh.
 3. Create `PinholeCamera` positioned on +X axis looking at mesh center
 4. Generate point cloud via `raycaster.generate_point_cloud(camera)`
 5. Create camera visualization geometries
-6. Configure `DualViewer` with both windows
+6. Configure `MultiViewer` with three windows
 7. Run visualization
 
 ---

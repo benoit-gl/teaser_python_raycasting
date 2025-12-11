@@ -1,8 +1,9 @@
 """
-DualViewer - synchronized dual-window visualization.
+MultiViewer - synchronized multi-window visualization.
 
-Provides a main view (external perspective) and a camera view (from the
-raycasting camera's perspective), running simultaneously.
+Provides a main view (external perspective), a camera view (from the
+raycasting camera's perspective), and an accumulator view (the accumulated
+snapshots; registration view), running simultaneously.
 """
 
 from typing import List, Dict, Optional
@@ -21,16 +22,17 @@ from registration import downsample_point_cloud, DownsampleMethod, PointCloudAcc
 from raycasting import MeshRaycaster
 
 
-class DualViewer:
+class MultiViewer:
     """
-    Dual-window viewer with synchronized event loop.
+    Multi-window viewer with synchronized event loop.
     
-    Shows two windows simultaneously:
+    Shows three windows simultaneously:
     1. Main View - external perspective of the scene
     2. Camera View - what the raycasting camera sees
+    3. Accumulated Snapshots - all snapshots overlapping (centered+aligned)
     
     Example:
-        viewer = DualViewer()
+        viewer = MultiViewer()
         viewer.set_main_view(
             geometries=[mesh, point_cloud, *camera_geoms],
             toggles={'M': [mesh], 'C': camera_geoms}
@@ -281,7 +283,7 @@ class DualViewer:
         current_index: int = 0
     ):
         """
-        Register a carousel of models that can be cycled with 'N' key.
+        Register a carousel of models that can be cycled with 'F' key.
         
         Args:
             models: List of (name, mesh) tuples
@@ -512,9 +514,9 @@ class DualViewer:
         if 'C' in self._toggle_geometries:
             self._toggle_geometries['C'] = self._camera_geometries
     
-    def _update_point_cloud(self, position: np.ndarray, look_at: np.ndarray, up: np.ndarray):
+    def _update_next_point_cloud(self, position: np.ndarray, look_at: np.ndarray, up: np.ndarray):
         """
-        Re-raycast and update the point cloud from a new camera pose.
+        Re-raycast and update the next point cloud from a new camera pose.
         
         Args:
             position: New camera position
@@ -1054,7 +1056,7 @@ class DualViewer:
                         if self._camera_geometries:
                             self._update_camera_geometries(position, look_at, up)
                         if self._raycaster is not None:
-                            self._update_point_cloud(position, look_at, up)
+                            self._update_next_point_cloud(position, look_at, up)
             
             # Update main view
             if self._main_view is not None:
