@@ -211,13 +211,3 @@ def load_bunny(scale: float = None, center: bool = True) -> o3d.geometry.Triangl
     
     return mesh
 
-
-def get_data_directory() -> str:
-    """Return the path to the example data directory"""
-    return _DATA_DIR
-
-
-def list_available_meshes() -> list:
-    """Return list of available mesh names"""
-    return list(_MESH_SOURCES.keys())
-

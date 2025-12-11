@@ -2,12 +2,39 @@
 Camera visualization geometry - creates 3D representations of cameras.
 """
 
+from dataclasses import dataclass
 from typing import List, Optional
 import numpy as np
 import open3d as o3d
 
 from camera import PinholeCamera
 from config import CAMERA_COLOR
+
+
+@dataclass
+class CameraGeometries:
+    """
+    Named container for camera visualization geometries.
+    
+    Provides type-safe access to camera visualization components instead of
+    relying on magic list indices.
+    
+    Attributes:
+        frustum: Wireframe showing the camera's field of view
+        sphere: Small sphere at camera position
+        direction_line: Line showing look direction
+    """
+    frustum: o3d.geometry.LineSet
+    sphere: o3d.geometry.TriangleMesh
+    direction_line: o3d.geometry.LineSet
+    
+    def as_list(self) -> List[o3d.geometry.Geometry3D]:
+        """Return geometries as a list for iteration."""
+        return [self.frustum, self.sphere, self.direction_line]
+    
+    def __iter__(self):
+        """Allow iteration over geometries."""
+        return iter(self.as_list())
 
 
 def create_camera_frustum(
@@ -113,12 +140,40 @@ def create_camera_marker(
     return [sphere, line_set]
 
 
+def create_single_camera_geometries(
+    camera: PinholeCamera,
+    frustum_scale: float = 0.02,
+    marker_scale: float = 0.015,
+    color: Optional[List[float]] = None
+) -> CameraGeometries:
+    """
+    Create visualization geometries for a single camera.
+    
+    Args:
+        camera: PinholeCamera to visualize
+        frustum_scale: Size of frustum visualization
+        marker_scale: Size of marker visualization
+        color: RGB color (default: CAMERA_COLOR from config)
+    
+    Returns:
+        CameraGeometries with named access to frustum, sphere, and direction_line
+    """
+    frustum = create_camera_frustum(camera, frustum_scale, color)
+    markers = create_camera_marker(camera, marker_scale, color)
+    
+    return CameraGeometries(
+        frustum=frustum,
+        sphere=markers[0],
+        direction_line=markers[1]
+    )
+
+
 def create_camera_geometries(
     cameras: List[PinholeCamera],
     frustum_scale: float = 0.02,
     marker_scale: float = 0.015,
     color: Optional[List[float]] = None
-) -> List[o3d.geometry.Geometry3D]:
+) -> List[CameraGeometries]:
     """
     Create visualization geometries for multiple cameras.
     
@@ -129,13 +184,10 @@ def create_camera_geometries(
         color: RGB color (default: CAMERA_COLOR from config)
     
     Returns:
-        List of all geometry objects (frustums + markers)
+        List of CameraGeometries, one per camera
     """
-    geometries = []
-    
-    for camera in cameras:
-        geometries.append(create_camera_frustum(camera, frustum_scale, color))
-        geometries.extend(create_camera_marker(camera, marker_scale, color))
-    
-    return geometries
+    return [
+        create_single_camera_geometries(camera, frustum_scale, marker_scale, color)
+        for camera in cameras
+    ]
 

@@ -60,6 +60,20 @@ SPAWN_RESOLUTION_MULTIPLIER = 4    # Resolution multiplier for high-res snapshot
 
 
 # =============================================================================
+# Tolerances
+# =============================================================================
+
+# Tolerance for comparing camera extrinsic matrices (pose change detection)
+CAMERA_POSE_TOLERANCE = 1e-6
+
+# Tolerance for near-zero vector norm checks
+VECTOR_NORM_TOLERANCE = 1e-8
+
+# Threshold for detecting parallel directions (dot product close to 1.0)
+PARALLEL_DIRECTION_THRESHOLD = 0.99
+
+
+# =============================================================================
 # Debug
 # =============================================================================
 

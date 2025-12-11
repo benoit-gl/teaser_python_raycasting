@@ -47,19 +47,3 @@ class ToggleVisibilityCommand(Command):
         print(f"[Toggle] {labels.get(self._key, self._key)}: {'ON' if visible else 'OFF'}")
 
 
-def create_toggle_commands(controller: 'AppController') -> dict:
-    """
-    Create toggle commands for all standard keys.
-    
-    Args:
-        controller: The application controller
-        
-    Returns:
-        Dict mapping key characters to commands
-    """
-    return {
-        'M': ToggleVisibilityCommand(controller, 'M'),
-        'C': ToggleVisibilityCommand(controller, 'C'),
-        'V': ToggleVisibilityCommand(controller, 'V'),
-    }
-

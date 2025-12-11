@@ -10,7 +10,7 @@ import numpy as np
 import open3d as o3d
 
 from view.base_view import BaseView
-from config import MAIN_WINDOW_WIDTH, MAIN_WINDOW_HEIGHT, POINT_SIZE
+from config import MAIN_WINDOW_WIDTH, MAIN_WINDOW_HEIGHT, POINT_SIZE, PARALLEL_DIRECTION_THRESHOLD
 
 
 class AccumulatorView(BaseView):
@@ -141,9 +141,9 @@ class AccumulatorView(BaseView):
         
         # Handle case where look direction is parallel to world up
         up_hint = world_up
-        if abs(np.dot(new_look_dir, up_hint)) > 0.99:
+        if abs(np.dot(new_look_dir, up_hint)) > PARALLEL_DIRECTION_THRESHOLD:
             up_hint = np.array([0.0, 0.0, 1.0])
-            if abs(np.dot(new_look_dir, up_hint)) > 0.99:
+            if abs(np.dot(new_look_dir, up_hint)) > PARALLEL_DIRECTION_THRESHOLD:
                 up_hint = np.array([1.0, 0.0, 0.0])
         
         # Construct orthonormal basis

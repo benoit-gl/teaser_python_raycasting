@@ -19,7 +19,7 @@ from config import (
 )
 from model import SceneState, AccumulatorState
 from view import SceneView, CameraPreviewView, AccumulatorView
-from visualization.accumulator_display import get_downsampled_display, get_full_display
+from visualization import CameraGeometries, get_downsampled_display, get_full_display
 from raycasting import MeshRaycaster
 
 
@@ -72,7 +72,7 @@ class AppController:
         self._point_cloud: Optional[o3d.geometry.PointCloud] = None
         
         # Camera visualization geometries (for syncing)
-        self._camera_geometries: List[o3d.geometry.Geometry3D] = []
+        self._camera_geometries: Optional[CameraGeometries] = None
         self._frustum_scale: float = 0.02
         self._marker_scale: float = 0.015
         
@@ -129,7 +129,7 @@ class AppController:
         return self._point_cloud
     
     @property
-    def camera_geometries(self) -> List[o3d.geometry.Geometry3D]:
+    def camera_geometries(self) -> Optional[CameraGeometries]:
         """Get the camera visualization geometries."""
         return self._camera_geometries
     
@@ -171,7 +171,7 @@ class AppController:
         models: List[Tuple[str, o3d.geometry.TriangleMesh]],
         initial_camera: PinholeCamera,
         initial_point_cloud: o3d.geometry.PointCloud,
-        camera_geometries: List[o3d.geometry.Geometry3D],
+        camera_geometries: CameraGeometries,
         frustum_scale: float = 0.02,
         marker_scale: float = 0.015
     ):
@@ -182,7 +182,7 @@ class AppController:
             models: List of (name, mesh) tuples for the model carousel
             initial_camera: PinholeCamera for raycasting
             initial_point_cloud: Initial point cloud from raycasting
-            camera_geometries: Camera visualization geometries (frustum + markers)
+            camera_geometries: Camera visualization geometries (named structure)
             frustum_scale: Scale for camera frustum visualization
             marker_scale: Scale for camera marker visualization
         """
@@ -200,7 +200,7 @@ class AppController:
         
         # Apply initial preview color to point cloud
         self._point_cloud.paint_uniform_color(
-            self._accumulator_state.get_current_preview_color()
+            self._accumulator_state.preview_color
         )
         
         # Create views
@@ -223,7 +223,7 @@ class AppController:
     def _create_views(
         self,
         mesh: o3d.geometry.TriangleMesh,
-        camera_geometries: List[o3d.geometry.Geometry3D]
+        camera_geometries: CameraGeometries
     ):
         """Create and configure the three views."""
         # 1. Main Scene View
@@ -233,14 +233,15 @@ class AppController:
         self._scene_view.add_geometry("mesh", mesh, reset_bounding_box=True)
         self._scene_view.add_geometry("point_cloud", self._point_cloud, reset_bounding_box=False)
         
-        # Add camera geometries
-        for i, geom in enumerate(camera_geometries):
-            self._scene_view.add_geometry(f"camera_{i}", geom, reset_bounding_box=False)
+        # Add camera geometries using named access
+        self._scene_view.add_geometry("camera_frustum", camera_geometries.frustum, reset_bounding_box=False)
+        self._scene_view.add_geometry("camera_sphere", camera_geometries.sphere, reset_bounding_box=False)
+        self._scene_view.add_geometry("camera_line", camera_geometries.direction_line, reset_bounding_box=False)
         
         # Set up toggle groups (controller owns toggle management)
         # 'M' = mesh, 'C' = camera geometries, 'V' = point cloud
         self._toggle_geometries['M'] = [mesh]
-        self._toggle_geometries['C'] = list(camera_geometries)  # Copy to avoid mutation issues
+        self._toggle_geometries['C'] = camera_geometries.as_list()
         self._toggle_geometries['V'] = [self._point_cloud]
         
         # Set initial camera position

@@ -113,7 +113,7 @@ class RaycastSyncHandler:
             point_cloud.points = o3d.utility.Vector3dVector(hit_points)
             point_cloud.normals = o3d.utility.Vector3dVector(hit_normals)
             point_cloud.paint_uniform_color(
-                ctrl.accumulator_state.get_current_preview_color()
+                ctrl.accumulator_state.preview_color
             )
             
             # Notify views of geometry change
@@ -131,7 +131,7 @@ class RaycastSyncHandler:
         
         if point_cloud is not None:
             point_cloud.paint_uniform_color(
-                ctrl.accumulator_state.get_current_preview_color()
+                ctrl.accumulator_state.preview_color
             )
             
             scene_view = ctrl.scene_view

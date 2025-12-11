@@ -85,8 +85,8 @@ class SpawnCommand(Command):
         
         # Apply color
         accumulator = ctrl.accumulator_state
-        color = accumulator.get_current_preview_color()
-        color_name = accumulator.get_current_color_name()
+        color = accumulator.preview_color
+        color_name = accumulator.preview_color_name
         cloud.paint_uniform_color(color)
         
         accumulator.increment_spawn_counter()

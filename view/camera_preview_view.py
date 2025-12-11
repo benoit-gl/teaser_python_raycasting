@@ -10,7 +10,7 @@ import numpy as np
 import open3d as o3d
 
 from view.base_view import BaseView
-from config import CAMERA_VIEW_SCALE, CAMERA_VIEW_POINT_SIZE
+from config import CAMERA_VIEW_SCALE, CAMERA_VIEW_POINT_SIZE, CAMERA_POSE_TOLERANCE
 from camera import PinholeCamera
 
 
@@ -120,7 +120,7 @@ class CameraPreviewView(BaseView):
             
             # Check if extrinsic has changed (with tolerance)
             if check_changed and self._last_extrinsic is not None:
-                if np.allclose(extrinsic, self._last_extrinsic, atol=1e-6):
+                if np.allclose(extrinsic, self._last_extrinsic, atol=CAMERA_POSE_TOLERANCE):
                     return None  # No change
             
             self._last_extrinsic = extrinsic.copy()

@@ -9,14 +9,10 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from camera import PinholeCamera
-from visualization.camera_geometry import create_camera_frustum, create_camera_marker
+from visualization import CameraGeometries, create_single_camera_geometries
 
 if TYPE_CHECKING:
     from controller.app_controller import AppController
-
-
-# Expected number of camera geometries (frustum + sphere + line)
-_EXPECTED_CAMERA_GEOMETRY_COUNT = 3
 
 
 class CameraSyncHandler:
@@ -78,7 +74,7 @@ class CameraSyncHandler:
         
         ctrl = self._controller
         camera_visible = ctrl.scene_state.camera_visible
-        camera_geometries = ctrl.camera_geometries
+        camera_geoms = ctrl.camera_geometries
         scene_view = ctrl.scene_view
         raycasting_camera = ctrl.raycasting_camera
         
@@ -91,29 +87,26 @@ class CameraSyncHandler:
             up_hint=up
         )
         
-        # Create new geometries
-        new_frustum = create_camera_frustum(temp_camera, ctrl.frustum_scale)
-        new_markers = create_camera_marker(temp_camera, ctrl.marker_scale)
+        # Create new geometries using named structure
+        new_geoms = create_single_camera_geometries(
+            temp_camera, ctrl.frustum_scale, ctrl.marker_scale
+        )
         
         # Remove old geometries (only if visible)
         if camera_visible:
-            for geom in camera_geometries:
+            for geom in camera_geoms:
                 scene_view.visualizer.remove_geometry(geom, reset_bounding_box=False)
         
-        # Update stored geometries (must have expected count)
-        if len(camera_geometries) >= _EXPECTED_CAMERA_GEOMETRY_COUNT:
-            camera_geometries[0] = new_frustum
-            camera_geometries[1] = new_markers[0]  # sphere
-            camera_geometries[2] = new_markers[1]  # line
-        else:
-            print(f"[CameraSync] Warning: Expected {_EXPECTED_CAMERA_GEOMETRY_COUNT} geometries, "
-                  f"got {len(camera_geometries)}")
+        # Update stored geometries using named access
+        camera_geoms.frustum = new_geoms.frustum
+        camera_geoms.sphere = new_geoms.sphere
+        camera_geoms.direction_line = new_geoms.direction_line
         
         # Add new geometries (only if visible)
         if camera_visible:
-            for geom in camera_geometries:
+            for geom in camera_geoms:
                 scene_view.visualizer.add_geometry(geom, reset_bounding_box=False)
         
         # Update toggle reference
-        ctrl.toggle_geometries['C'] = camera_geometries
+        ctrl.toggle_geometries['C'] = camera_geoms.as_list()
 

@@ -34,7 +34,7 @@ from config import (
 from geometry_data import load_teapot, load_bunny
 from camera import PinholeCamera
 from raycasting import MeshRaycaster
-from visualization import create_camera_geometries
+from visualization import create_single_camera_geometries
 from controller import AppController
 
 
@@ -99,7 +99,7 @@ def main():
     print(f"  Point cloud points: {len(point_cloud.points)}")
     
     # Create camera visualization geometries
-    camera_geoms = create_camera_geometries([camera], frustum_scale=0.02, marker_scale=0.015)
+    camera_geoms = create_single_camera_geometries(camera, frustum_scale=0.02, marker_scale=0.015)
     
     # Create and initialize controller
     controller = AppController()

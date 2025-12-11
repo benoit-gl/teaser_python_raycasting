@@ -139,12 +139,14 @@ class AccumulatorState(Observable):
     # Color Management
     # =========================================================================
     
-    def get_current_preview_color(self) -> Tuple[float, float, float]:
-        """Get the color that will be used for the next spawn (and shown in live preview)."""
+    @property
+    def preview_color(self) -> Tuple[float, float, float]:
+        """The color that will be used for the next spawn (and shown in live preview)."""
         return self.SPAWN_COLORS[self._spawn_counter % len(self.SPAWN_COLORS)]
     
-    def get_current_color_name(self) -> str:
-        """Get the name of the current preview color."""
+    @property
+    def preview_color_name(self) -> str:
+        """The name of the current preview color."""
         return self.COLOR_NAMES[self._spawn_counter % len(self.COLOR_NAMES)]
     
     def increment_spawn_counter(self):

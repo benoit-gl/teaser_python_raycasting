@@ -14,7 +14,7 @@ import numpy as np
 import open3d as o3d
 
 from view.base_view import BaseView
-from config import MAIN_WINDOW_WIDTH, MAIN_WINDOW_HEIGHT, POINT_SIZE, LINE_WIDTH
+from config import MAIN_WINDOW_WIDTH, MAIN_WINDOW_HEIGHT, POINT_SIZE, LINE_WIDTH, VECTOR_NORM_TOLERANCE
 
 
 class SceneView(BaseView):
@@ -87,7 +87,7 @@ class SceneView(BaseView):
         # front = direction FROM target TO camera (opposite of look direction)
         front = position - look_at
         norm = np.linalg.norm(front)
-        if norm > 1e-8:
+        if norm > VECTOR_NORM_TOLERANCE:
             front = front / norm
         
         self.set_camera_pose(look_at, front, up)
