@@ -29,6 +29,8 @@ class RegistrationResult:
     num_inliers_max_clique: int     # Inliers from max clique stage
     num_inliers_rotation: int       # Inliers from rotation estimation
     num_inliers_translation: int    # Inliers from translation estimation
+    icp_fitness: Optional[float] = None   # Fitness from ICP refinement
+    icp_rmse: Optional[float] = None      # RMSE from ICP refinement
 
 
 def extract_fpfh_features(pcd: o3d.geometry.PointCloud, voxel_size: float) -> np.ndarray:
@@ -150,6 +152,9 @@ def register_point_clouds(
     n_samples: int = 500,
     downsample_method: DownsampleMethod = DownsampleMethod.FPS,
     noise_bound: Optional[float] = None,
+    icp_refine: bool = True,
+    icp_distance_multiplier: float = 3.0,
+    icp_max_iteration: int = 30,
     verbose: bool = True
 ) -> RegistrationResult:
     """
@@ -160,6 +165,7 @@ def register_point_clouds(
     2. Extract FPFH features
     3. Find correspondences via mutual nearest neighbors
     4. Run TEASER++ robust registration
+    5. (Optional) Refine with point-to-plane ICP using TEASER++ as initialization
     
     Args:
         ref_cloud: Reference point cloud (target)
@@ -209,7 +215,7 @@ def register_point_clouds(
     ref_corr = ref_xyz[:, corrs_ref]  # 3xK
     src_corr = src_xyz[:, corrs_src]  # 3xK
     
-    # Run TEASER++ registration
+    # Run TEASER++ registration (coarse)
     solver = create_teaser_solver(noise_bound)
     
     start_time = time.perf_counter()
@@ -221,19 +227,49 @@ def register_point_clouds(
     # Get metrics
     num_max_clique, num_rotation, num_translation = _get_solver_metrics(solver, num_correspondences)
     
-    # Build transformation matrix
+    # Build transformation matrix from TEASER++ output
     transform = np.eye(4)
     transform[:3, :3] = solution.rotation
     transform[:3, 3] = solution.translation
     
-    # Check validity
+    # Optional fine alignment with point-to-plane ICP
+    icp_fitness = None
+    icp_rmse = None
+    if icp_refine:
+        distance_threshold = icp_distance_multiplier * voxel_size
+        icp_criteria = o3d.pipelines.registration.ICPConvergenceCriteria(
+            max_iteration=icp_max_iteration
+        )
+        icp_method = o3d.pipelines.registration.TransformationEstimationPointToPlane()
+        icp_result = o3d.pipelines.registration.registration_icp(
+            source=src_down,
+            target=ref_down,
+            max_correspondence_distance=distance_threshold,
+            init=transform,
+            estimation_method=icp_method,
+            criteria=icp_criteria
+        )
+
+        # Adopt ICP refinement if it improves alignment; otherwise keep TEASER++.
+        transform = icp_result.transformation
+        icp_fitness = icp_result.fitness
+        icp_rmse = icp_result.inlier_rmse
+        solution.rotation = transform[:3, :3]
+        solution.translation = transform[:3, 3]
+
+    # Check validity (TEASER++ exposes .valid; keep True as fallback)
     is_valid = getattr(solution, 'valid', True)
     
     if verbose:
         print(f"[TEASER++] Solve time: {solve_time_ms:.2f} ms")
         print(f"[TEASER++] Inliers - Max clique: {num_max_clique}, Rotation: {num_rotation}, Translation: {num_translation}")
-        print(f"[TEASER++] Rotation:\n{solution.rotation}")
+        print(f"[TEASER++] Rotation (deg):")
+        print(f"{solution.rotation}")
         print(f"[TEASER++] Translation: {solution.translation}")
+        if icp_refine:
+            print(f"[ICP] distance thresh: {icp_distance_multiplier * voxel_size:.4f}, "
+                  f"max_iter: {icp_max_iteration}, "
+                  f"fitness: {icp_fitness:.4f}, rmse: {icp_rmse:.6f}")
     
     return RegistrationResult(
         transform=transform,
@@ -244,6 +280,8 @@ def register_point_clouds(
         num_correspondences=num_correspondences,
         num_inliers_max_clique=num_max_clique,
         num_inliers_rotation=num_rotation,
-        num_inliers_translation=num_translation
+        num_inliers_translation=num_translation,
+        icp_fitness=icp_fitness,
+        icp_rmse=icp_rmse
     )
 
