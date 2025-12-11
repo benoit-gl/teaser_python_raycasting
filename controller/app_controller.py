@@ -19,7 +19,6 @@ from config import (
 )
 from model import SceneState, AccumulatorState
 from view import SceneView, CameraPreviewView, AccumulatorView
-from visualization.camera_geometry import create_camera_frustum, create_camera_marker
 from visualization.accumulator_display import get_downsampled_display, get_full_display
 from raycasting import MeshRaycaster
 
@@ -58,6 +57,10 @@ class AppController:
         
         # Input handler (created during initialize, needs views)
         self._input_handler = None
+        
+        # Sync handlers (created during initialize)
+        self._camera_sync = None
+        self._raycast_sync = None
         
         # Runtime state
         self._running: bool = False
@@ -127,6 +130,11 @@ class AppController:
         from controller.input_handler import InputHandler
         self._input_handler = InputHandler(self)
         self._register_input_handlers()
+        
+        # Create sync handlers
+        from controller.sync import CameraSyncHandler, RaycastSyncHandler
+        self._camera_sync = CameraSyncHandler(self)
+        self._raycast_sync = RaycastSyncHandler(self)
         
         # Listen to model changes
         self._scene_state.add_listener(self._on_scene_state_changed)
@@ -294,7 +302,7 @@ class AppController:
         self._current_display_clouds = clouds
     
     # =========================================================================
-    # Camera Synchronization
+    # Camera Synchronization (delegated to sync handlers)
     # =========================================================================
     
     def _sync_camera(self):
@@ -309,55 +317,11 @@ class AppController:
         
         position, look_at, up = pose
         
-        # Update camera geometries in main view
-        self._update_camera_geometries(position, look_at, up)
-        
-        # Update point cloud from new camera position
-        self._update_point_cloud_from_camera(position, look_at, up)
-    
-    def _update_camera_geometries(
-        self,
-        position: np.ndarray,
-        look_at: np.ndarray,
-        up: np.ndarray
-    ):
-        """Update camera visualization geometries in main view."""
-        if not self._camera_geometries or self._scene_view is None:
-            return
-        
-        camera_visible = self._scene_state.camera_visible
-        
-        # Create temporary camera with new pose
-        temp_camera = PinholeCamera(
-            position=position,
-            look_at=look_at,
-            resolution=self._raycasting_camera.resolution,
-            fov_degrees=self._raycasting_camera.fov_degrees,
-            up_hint=up
-        )
-        
-        # Create new geometries
-        new_frustum = create_camera_frustum(temp_camera, self._frustum_scale)
-        new_markers = create_camera_marker(temp_camera, self._marker_scale)
-        
-        # Remove old geometries
-        if camera_visible:
-            for geom in self._camera_geometries:
-                self._scene_view.visualizer.remove_geometry(geom, reset_bounding_box=False)
-        
-        # Update stored geometries
-        if len(self._camera_geometries) >= 3:
-            self._camera_geometries[0] = new_frustum
-            self._camera_geometries[1] = new_markers[0]  # sphere
-            self._camera_geometries[2] = new_markers[1]  # line
-        
-        # Add new geometries
-        if camera_visible:
-            for geom in self._camera_geometries:
-                self._scene_view.visualizer.add_geometry(geom, reset_bounding_box=False)
-        
-        # Update toggle reference
-        self._toggle_geometries['C'] = self._camera_geometries
+        # Delegate to sync handlers
+        if self._camera_sync is not None:
+            self._camera_sync.update(position, look_at, up)
+        if self._raycast_sync is not None:
+            self._raycast_sync.update(position, look_at, up)
     
     def _update_point_cloud_from_camera(
         self,
@@ -365,51 +329,14 @@ class AppController:
         look_at: Optional[np.ndarray] = None,
         up: Optional[np.ndarray] = None
     ):
-        """Re-raycast point cloud from camera position."""
-        if self._raycaster is None or self._point_cloud is None:
-            return
-        
-        # Get pose if not provided
-        if position is None:
-            pose = self._camera_view.get_current_camera_pose(check_changed=False)
-            if pose is not None:
-                position, look_at, up = pose
-            else:
-                position = self._raycasting_camera.position
-                look_at = self._raycasting_camera.look_at
-                up = self._raycasting_camera.up
-        
-        # Create camera with current pose
-        new_camera = PinholeCamera(
-            position=position,
-            look_at=look_at,
-            resolution=self._raycasting_camera.resolution,
-            fov_degrees=self._raycasting_camera.fov_degrees,
-            up_hint=up
-        )
-        
-        # Raycast
-        hit_points, hit_normals = self._raycaster.cast_from_camera(new_camera)
-        
-        if len(hit_points) > 0:
-            self._point_cloud.points = o3d.utility.Vector3dVector(hit_points)
-            self._point_cloud.normals = o3d.utility.Vector3dVector(hit_normals)
-            self._point_cloud.paint_uniform_color(
-                self._accumulator_state.get_current_preview_color()
-            )
-            
-            # Update views
-            self._scene_view.update_geometry_direct(self._point_cloud)
-            self._camera_view.update_geometry_direct(self._point_cloud)
+        """Re-raycast point cloud from camera position. Delegates to RaycastSyncHandler."""
+        if self._raycast_sync is not None:
+            self._raycast_sync.update(position, look_at, up)
     
     def _update_preview_color(self):
-        """Update the live point cloud preview color."""
-        if self._point_cloud is not None:
-            self._point_cloud.paint_uniform_color(
-                self._accumulator_state.get_current_preview_color()
-            )
-            self._scene_view.update_geometry_direct(self._point_cloud)
-            self._camera_view.update_geometry_direct(self._point_cloud)
+        """Update the live point cloud preview color. Delegates to RaycastSyncHandler."""
+        if self._raycast_sync is not None:
+            self._raycast_sync.update_color_only()
     
     # =========================================================================
     # Event Loop

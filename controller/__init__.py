@@ -8,11 +8,13 @@ Components:
 - AppController: Main orchestrator
 - InputHandler: Maps keyboard input to commands
 - commands: Command classes for each action
+- sync: Sync handlers for camera and raycast updates
 """
 
 from controller.app_controller import AppController
 from controller.input_handler import InputHandler
+from controller.sync import CameraSyncHandler, RaycastSyncHandler
 
-__all__ = ['AppController', 'InputHandler']
+__all__ = ['AppController', 'InputHandler', 'CameraSyncHandler', 'RaycastSyncHandler']
 
 
