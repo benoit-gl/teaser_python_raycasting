@@ -21,7 +21,7 @@ class ToggleDisplayModeCommand(Command):
     
     def can_execute(self) -> bool:
         """Check if there are snapshots to toggle display for."""
-        return self.controller._accumulator_state.num_clouds > 0
+        return self.controller.accumulator_state.num_clouds > 0
     
     def execute(self) -> None:
         """Execute the toggle display mode command."""
@@ -30,5 +30,5 @@ class ToggleDisplayModeCommand(Command):
             return
         
         # Toggle mode - the listener will handle the view refresh
-        self.controller._accumulator_state.toggle_downsampled_mode()
+        self.controller.accumulator_state.toggle_downsampled_mode()
 

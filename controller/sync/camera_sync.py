@@ -5,15 +5,18 @@ When the user moves the camera in the camera preview view, this handler
 updates the camera frustum and marker in the main scene view to match.
 """
 
-from typing import TYPE_CHECKING, List, Optional
+from typing import TYPE_CHECKING
 import numpy as np
-import open3d as o3d
 
 from camera import PinholeCamera
 from visualization.camera_geometry import create_camera_frustum, create_camera_marker
 
 if TYPE_CHECKING:
     from controller.app_controller import AppController
+
+
+# Expected number of camera geometries (frustum + sphere + line)
+_EXPECTED_CAMERA_GEOMETRY_COUNT = 3
 
 
 class CameraSyncHandler:
@@ -51,9 +54,9 @@ class CameraSyncHandler:
     def can_update(self) -> bool:
         """Check if the handler can perform updates."""
         return (
-            self._controller._camera_geometries and
-            self._controller._scene_view is not None and
-            self._controller._raycasting_camera is not None
+            self._controller.camera_geometries and
+            self._controller.scene_view is not None and
+            self._controller.raycasting_camera is not None
         )
     
     def update(
@@ -74,37 +77,43 @@ class CameraSyncHandler:
             return
         
         ctrl = self._controller
-        camera_visible = ctrl._scene_state.camera_visible
+        camera_visible = ctrl.scene_state.camera_visible
+        camera_geometries = ctrl.camera_geometries
+        scene_view = ctrl.scene_view
+        raycasting_camera = ctrl.raycasting_camera
         
         # Create temporary camera with new pose
         temp_camera = PinholeCamera(
             position=position,
             look_at=look_at,
-            resolution=ctrl._raycasting_camera.resolution,
-            fov_degrees=ctrl._raycasting_camera.fov_degrees,
+            resolution=raycasting_camera.resolution,
+            fov_degrees=raycasting_camera.fov_degrees,
             up_hint=up
         )
         
         # Create new geometries
-        new_frustum = create_camera_frustum(temp_camera, ctrl._frustum_scale)
-        new_markers = create_camera_marker(temp_camera, ctrl._marker_scale)
+        new_frustum = create_camera_frustum(temp_camera, ctrl.frustum_scale)
+        new_markers = create_camera_marker(temp_camera, ctrl.marker_scale)
         
         # Remove old geometries (only if visible)
         if camera_visible:
-            for geom in ctrl._camera_geometries:
-                ctrl._scene_view.visualizer.remove_geometry(geom, reset_bounding_box=False)
+            for geom in camera_geometries:
+                scene_view.visualizer.remove_geometry(geom, reset_bounding_box=False)
         
-        # Update stored geometries
-        if len(ctrl._camera_geometries) >= 3:
-            ctrl._camera_geometries[0] = new_frustum
-            ctrl._camera_geometries[1] = new_markers[0]  # sphere
-            ctrl._camera_geometries[2] = new_markers[1]  # line
+        # Update stored geometries (must have expected count)
+        if len(camera_geometries) >= _EXPECTED_CAMERA_GEOMETRY_COUNT:
+            camera_geometries[0] = new_frustum
+            camera_geometries[1] = new_markers[0]  # sphere
+            camera_geometries[2] = new_markers[1]  # line
+        else:
+            print(f"[CameraSync] Warning: Expected {_EXPECTED_CAMERA_GEOMETRY_COUNT} geometries, "
+                  f"got {len(camera_geometries)}")
         
         # Add new geometries (only if visible)
         if camera_visible:
-            for geom in ctrl._camera_geometries:
-                ctrl._scene_view.visualizer.add_geometry(geom, reset_bounding_box=False)
+            for geom in camera_geometries:
+                scene_view.visualizer.add_geometry(geom, reset_bounding_box=False)
         
         # Update toggle reference
-        ctrl._toggle_geometries['C'] = ctrl._camera_geometries
+        ctrl.toggle_geometries['C'] = camera_geometries
 

@@ -17,7 +17,7 @@ class ZoomFitCommand(Command):
     
     def can_execute(self) -> bool:
         """Check if there are snapshots to frame."""
-        return self.controller._accumulator_state.num_clouds > 0
+        return self.controller.accumulator_state.num_clouds > 0
     
     def execute(self) -> None:
         """Execute the zoom to fit command."""
@@ -26,9 +26,10 @@ class ZoomFitCommand(Command):
             return
         
         ctrl = self.controller
-        all_points = ctrl._accumulator_state.get_all_points()
+        accumulator = ctrl.accumulator_state
+        all_points = accumulator.get_all_points()
         
         if len(all_points) > 0:
-            ctrl._accumulator_view.zoom_to_fit(all_points)
-            print(f"[Zoom] Fitted {ctrl._accumulator_state.num_clouds} snapshots")
+            ctrl.accumulator_view.zoom_to_fit(all_points)
+            print(f"[Zoom] Fitted {accumulator.num_clouds} snapshots")
 

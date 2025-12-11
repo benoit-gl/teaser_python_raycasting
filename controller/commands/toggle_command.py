@@ -4,7 +4,12 @@ ToggleVisibilityCommand - Toggle visibility of geometry groups.
 Toggles the visibility of mesh (M), camera (C), or points (V) in the scene view.
 """
 
+from typing import TYPE_CHECKING
+
 from controller.commands.base import Command
+
+if TYPE_CHECKING:
+    from controller.app_controller import AppController
 
 
 class ToggleVisibilityCommand(Command):
@@ -35,7 +40,7 @@ class ToggleVisibilityCommand(Command):
     
     def execute(self) -> None:
         """Execute the toggle command."""
-        visible = self.controller._scene_state.toggle_visibility(self._key)
+        visible = self.controller.scene_state.toggle_visibility(self._key)
         # The listener will handle the view updates
         
         labels = {'M': 'mesh', 'C': 'camera', 'V': 'point cloud'}

@@ -19,7 +19,7 @@ class ModelSwitchCommand(Command):
     
     def can_execute(self) -> bool:
         """Check if there are multiple models to switch between."""
-        return self.controller._scene_state.model_count >= 2
+        return self.controller.scene_state.model_count >= 2
     
     def execute(self) -> None:
         """Execute the model switch command."""
@@ -28,5 +28,5 @@ class ModelSwitchCommand(Command):
             return
         
         # Switch model - the listener will handle view updates
-        old_model, new_model = self.controller._scene_state.switch_to_next_model()
+        old_model, new_model = self.controller.scene_state.switch_to_next_model()
 

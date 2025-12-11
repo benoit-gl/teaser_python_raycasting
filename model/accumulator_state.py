@@ -9,6 +9,7 @@ from typing import List, Optional, Tuple
 import numpy as np
 import open3d as o3d
 
+from config import TEASER_VOXEL_SIZE, TEASER_DOWNSAMPLE_SAMPLES
 from model.observable import Observable
 from registration.downsampling import downsample_point_cloud, DownsampleMethod
 from registration.teaser import register_point_clouds
@@ -47,8 +48,8 @@ class AccumulatorState(Observable):
     
     def __init__(
         self,
-        teaser_voxel_size: float = 0.01,
-        downsample_n_samples: int = 2000
+        teaser_voxel_size: float = TEASER_VOXEL_SIZE,
+        downsample_n_samples: int = TEASER_DOWNSAMPLE_SAMPLES
     ):
         """
         Initialize the accumulator state.
@@ -398,7 +399,7 @@ class AccumulatorState(Observable):
             print(f"[TEASER++] Registering {len(self._original_clouds)} point cloud snapshots...")
         
         voxel_size = self._teaser_voxel_size
-        n_samples = 2000
+        n_samples = self._downsample_n_samples
         downsample_method = DownsampleMethod.FPS
         total_time_ms = 0.0
         

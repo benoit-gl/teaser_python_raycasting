@@ -17,5 +17,5 @@ class QuitCommand(Command):
     def execute(self) -> None:
         """Execute the quit command."""
         print("[Quit] Closing all windows...")
-        self.controller._quit_requested = True
+        self.controller.quit_requested = True
 

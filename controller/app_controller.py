@@ -83,6 +83,84 @@ class AppController:
         self._current_display_clouds: List[o3d.geometry.PointCloud] = []
     
     # =========================================================================
+    # Public Properties (Accessors)
+    # =========================================================================
+    
+    @property
+    def scene_state(self) -> SceneState:
+        """Get the scene state model."""
+        return self._scene_state
+    
+    @property
+    def accumulator_state(self) -> AccumulatorState:
+        """Get the accumulator state model."""
+        return self._accumulator_state
+    
+    @property
+    def scene_view(self) -> Optional[SceneView]:
+        """Get the main scene view."""
+        return self._scene_view
+    
+    @property
+    def camera_view(self) -> Optional[CameraPreviewView]:
+        """Get the camera preview view."""
+        return self._camera_view
+    
+    @property
+    def accumulator_view(self) -> Optional[AccumulatorView]:
+        """Get the accumulator view."""
+        return self._accumulator_view
+    
+    @property
+    def raycaster(self) -> Optional[MeshRaycaster]:
+        """Get the mesh raycaster."""
+        return self._raycaster
+    
+    @property
+    def raycasting_camera(self) -> Optional[PinholeCamera]:
+        """Get the raycasting camera."""
+        return self._raycasting_camera
+    
+    @property
+    def point_cloud(self) -> Optional[o3d.geometry.PointCloud]:
+        """Get the current point cloud."""
+        return self._point_cloud
+    
+    @property
+    def camera_geometries(self) -> List[o3d.geometry.Geometry3D]:
+        """Get the camera visualization geometries."""
+        return self._camera_geometries
+    
+    @property
+    def frustum_scale(self) -> float:
+        """Get the frustum visualization scale."""
+        return self._frustum_scale
+    
+    @property
+    def marker_scale(self) -> float:
+        """Get the marker visualization scale."""
+        return self._marker_scale
+    
+    @property
+    def toggle_geometries(self) -> Dict[str, List[o3d.geometry.Geometry3D]]:
+        """Get the toggle geometries dictionary."""
+        return self._toggle_geometries
+    
+    @property
+    def quit_requested(self) -> bool:
+        """Check if quit has been requested."""
+        return self._quit_requested
+    
+    @quit_requested.setter
+    def quit_requested(self, value: bool):
+        """Set the quit requested flag."""
+        self._quit_requested = value
+    
+    def update_preview_color(self):
+        """Update the live point cloud preview color. Public interface for commands."""
+        self._update_preview_color()
+    
+    # =========================================================================
     # Initialization
     # =========================================================================
     

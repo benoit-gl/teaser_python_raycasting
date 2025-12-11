@@ -121,25 +121,31 @@ def _get_solver_metrics(solver, num_correspondences: int) -> Tuple[int, int, int
     """
     Extract inlier counts from TEASER++ solver.
     
+    These metrics are optional and may not be available depending on the solver
+    configuration or TEASER++ version. Missing metrics default to 0.
+    
     Returns:
         Tuple of (max_clique_inliers, rotation_inliers, translation_inliers)
     """
+    # Get max clique inliers (may fail on some TEASER++ versions/configs)
     try:
         max_clique_inliers = solver.getInlierMaxClique()
         num_max_clique = len(max_clique_inliers) if max_clique_inliers is not None else 0
-    except:
+    except (AttributeError, TypeError) as e:
         num_max_clique = 0
     
+    # Get rotation inliers (may fail on some TEASER++ versions/configs)
     try:
         rotation_inliers = solver.getRotationInliers()
         num_rotation_inliers = len(rotation_inliers) if rotation_inliers is not None else 0
-    except:
+    except (AttributeError, TypeError) as e:
         num_rotation_inliers = 0
     
+    # Get translation inliers (may fail on some TEASER++ versions/configs)
     try:
         translation_inliers = list(solver.translation_inliers) if hasattr(solver, 'translation_inliers') else []
         num_translation_inliers = len(translation_inliers)
-    except:
+    except (AttributeError, TypeError) as e:
         num_translation_inliers = 0
     
     return num_max_clique, num_rotation_inliers, num_translation_inliers

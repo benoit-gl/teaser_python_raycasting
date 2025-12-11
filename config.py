@@ -51,6 +51,15 @@ CAMERA_VIEW_POINT_SIZE = 5.0
 
 
 # =============================================================================
+# Registration (TEASER++)
+# =============================================================================
+
+TEASER_VOXEL_SIZE = 0.01           # Voxel size for FPFH feature computation
+TEASER_DOWNSAMPLE_SAMPLES = 2000   # Number of samples for downsampling in registration
+SPAWN_RESOLUTION_MULTIPLIER = 4    # Resolution multiplier for high-res snapshots
+
+
+# =============================================================================
 # Debug
 # =============================================================================
 

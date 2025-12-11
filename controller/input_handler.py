@@ -8,6 +8,7 @@ command objects. This decouples input handling from business logic.
 from typing import Dict, Callable, TYPE_CHECKING
 import open3d as o3d
 
+from config import SPAWN_RESOLUTION_MULTIPLIER
 from controller.commands import (
     Command,
     SpawnCommand,
@@ -194,7 +195,7 @@ class InputHandler:
         }
         
         action_descriptions = {
-            'spawn': 'Take snapshot (4x resolution)',
+            'spawn': f'Take snapshot ({SPAWN_RESOLUTION_MULTIPLIER}x resolution)',
             'quit': 'Quit',
             'toggle_display_mode': 'Toggle full/downsampled display',
             'switch_model': 'Forward to next model',

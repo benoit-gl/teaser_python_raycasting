@@ -54,11 +54,11 @@ class RaycastSyncHandler:
     def can_update(self) -> bool:
         """Check if the handler can perform updates."""
         return (
-            self._controller._raycaster is not None and
-            self._controller._point_cloud is not None and
-            self._controller._scene_view is not None and
-            self._controller._camera_view is not None and
-            self._controller._raycasting_camera is not None
+            self._controller.raycaster is not None and
+            self._controller.point_cloud is not None and
+            self._controller.scene_view is not None and
+            self._controller.camera_view is not None and
+            self._controller.raycasting_camera is not None
         )
     
     def update(
@@ -82,40 +82,43 @@ class RaycastSyncHandler:
             return
         
         ctrl = self._controller
+        camera_view = ctrl.camera_view
+        raycasting_camera = ctrl.raycasting_camera
         
         # Get pose if not provided
         if position is None:
-            pose = ctrl._camera_view.get_current_camera_pose(check_changed=False)
+            pose = camera_view.get_current_camera_pose(check_changed=False)
             if pose is not None:
                 position, look_at, up = pose
             else:
-                position = ctrl._raycasting_camera.position
-                look_at = ctrl._raycasting_camera.look_at
-                up = ctrl._raycasting_camera.up
+                position = raycasting_camera.position
+                look_at = raycasting_camera.look_at
+                up = raycasting_camera.up
         
         # Create camera with current pose
         new_camera = PinholeCamera(
             position=position,
             look_at=look_at,
-            resolution=ctrl._raycasting_camera.resolution,
-            fov_degrees=ctrl._raycasting_camera.fov_degrees,
+            resolution=raycasting_camera.resolution,
+            fov_degrees=raycasting_camera.fov_degrees,
             up_hint=up
         )
         
         # Raycast
-        hit_points, hit_normals = ctrl._raycaster.cast_from_camera(new_camera)
+        hit_points, hit_normals = ctrl.raycaster.cast_from_camera(new_camera)
         
+        point_cloud = ctrl.point_cloud
         if len(hit_points) > 0:
             # Update point cloud data
-            ctrl._point_cloud.points = o3d.utility.Vector3dVector(hit_points)
-            ctrl._point_cloud.normals = o3d.utility.Vector3dVector(hit_normals)
-            ctrl._point_cloud.paint_uniform_color(
-                ctrl._accumulator_state.get_current_preview_color()
+            point_cloud.points = o3d.utility.Vector3dVector(hit_points)
+            point_cloud.normals = o3d.utility.Vector3dVector(hit_normals)
+            point_cloud.paint_uniform_color(
+                ctrl.accumulator_state.get_current_preview_color()
             )
             
             # Notify views of geometry change
-            ctrl._scene_view.update_geometry_direct(ctrl._point_cloud)
-            ctrl._camera_view.update_geometry_direct(ctrl._point_cloud)
+            ctrl.scene_view.update_geometry_direct(point_cloud)
+            camera_view.update_geometry_direct(point_cloud)
     
     def update_color_only(self) -> None:
         """
@@ -124,14 +127,18 @@ class RaycastSyncHandler:
         Called when the preview color changes (after spawn/delete).
         """
         ctrl = self._controller
+        point_cloud = ctrl.point_cloud
         
-        if ctrl._point_cloud is not None:
-            ctrl._point_cloud.paint_uniform_color(
-                ctrl._accumulator_state.get_current_preview_color()
+        if point_cloud is not None:
+            point_cloud.paint_uniform_color(
+                ctrl.accumulator_state.get_current_preview_color()
             )
             
-            if ctrl._scene_view is not None:
-                ctrl._scene_view.update_geometry_direct(ctrl._point_cloud)
-            if ctrl._camera_view is not None:
-                ctrl._camera_view.update_geometry_direct(ctrl._point_cloud)
+            scene_view = ctrl.scene_view
+            camera_view = ctrl.camera_view
+            
+            if scene_view is not None:
+                scene_view.update_geometry_direct(point_cloud)
+            if camera_view is not None:
+                camera_view.update_geometry_direct(point_cloud)
 

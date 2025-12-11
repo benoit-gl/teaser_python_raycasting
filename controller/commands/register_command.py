@@ -17,11 +17,11 @@ class RegisterCommand(Command):
     
     def can_execute(self) -> bool:
         """Check if we have enough clouds for registration."""
-        return self.controller._accumulator_state.num_clouds >= 2
+        return self.controller.accumulator_state.num_clouds >= 2
     
     def execute(self) -> None:
         """Execute the registration command."""
-        accumulator = self.controller._accumulator_state
+        accumulator = self.controller.accumulator_state
         
         if not self.can_execute():
             print(f"[TEASER++] Need at least 2 snapshots (have {accumulator.num_clouds})")

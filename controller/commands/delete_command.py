@@ -16,7 +16,7 @@ class DeleteLastCommand(Command):
     
     def can_execute(self) -> bool:
         """Check if there are snapshots to delete."""
-        return self.controller._accumulator_state.num_clouds > 0
+        return self.controller.accumulator_state.num_clouds > 0
     
     def execute(self) -> None:
         """Execute the delete command."""
@@ -25,10 +25,11 @@ class DeleteLastCommand(Command):
             return
         
         ctrl = self.controller
-        removed = ctrl._accumulator_state.remove_last()
+        accumulator = ctrl.accumulator_state
+        removed = accumulator.remove_last()
         # The listener will handle the view refresh
         
         if removed is not None:
-            print(f"[Delete] Removed snapshot, {ctrl._accumulator_state.num_clouds} remaining")
-            ctrl._update_preview_color()
+            print(f"[Delete] Removed snapshot, {accumulator.num_clouds} remaining")
+            ctrl.update_preview_color()
 
