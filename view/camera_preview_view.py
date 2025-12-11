@@ -51,6 +51,11 @@ class CameraPreviewView(BaseView):
             title: Window title
             scale: Scale factor for window size (camera resolution is often low)
             point_size: Point rendering size
+        
+        Note:
+            Call apply_camera_pose() after adding geometries to set the correct
+            camera viewpoint. Open3D requires geometries to be present before
+            camera pose can be reliably set.
         """
         # Scale the camera resolution for the window
         scaled_camera = camera.scaled(scale)
@@ -66,11 +71,18 @@ class CameraPreviewView(BaseView):
         self._reference_camera = camera
         self._last_extrinsic: Optional[np.ndarray] = None
         
-        # Set initial camera pose from the PinholeCamera
-        self._set_camera_from_pinhole(camera)
+        # Note: Camera pose is NOT set here because geometries must be added first.
+        # Call apply_camera_pose() after adding geometries.
     
-    def _set_camera_from_pinhole(self, camera: PinholeCamera):
-        """Set the viewport camera from a PinholeCamera."""
+    def apply_camera_pose(self):
+        """
+        Apply the reference camera's pose to the viewport.
+        
+        This method MUST be called after adding geometries to the view.
+        Open3D requires geometries to be present for camera positioning to work correctly.
+        """
+        camera = self._reference_camera
+        
         # front = direction FROM target TO camera (opposite of look direction)
         front = -camera.look_direction
         
