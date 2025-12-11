@@ -4,6 +4,7 @@ ToggleDisplayModeCommand - Cycle through display modes.
 Switches the accumulator view between:
 - Full point clouds
 - Downsampled point clouds
+- Hybrid (mesh of all except last + last as point cloud)
 - Mesh reconstruction
 """
 
@@ -13,11 +14,16 @@ from model import DisplayMode
 
 class ToggleDisplayModeCommand(Command):
     """
-    Command to cycle through display modes: FULL -> DOWNSAMPLED -> MESH -> FULL.
+    Command to cycle through display modes.
+    
+    With multiple clouds: FULL -> DOWNSAMPLED -> HYBRID -> MESH -> FULL
+    With single cloud: FULL -> DOWNSAMPLED -> HYBRID -> FULL (skips MESH)
     
     Modes:
     - FULL: All point clouds shown with original colors
     - DOWNSAMPLED: Previous clouds merged and decimated (white), latest keeps color
+    - HYBRID: Mesh of all clouds except last, plus last cloud as point cloud
+              (If only one cloud, displays it as mesh)
     - MESH: Poisson surface reconstruction from all merged point clouds
     """
     

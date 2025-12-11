@@ -22,7 +22,7 @@ from config import (
 )
 from model import SceneState, AccumulatorState, DisplayMode
 from view import SceneView, CameraPreviewView, AccumulatorView
-from visualization import CameraGeometries, get_downsampled_display, get_full_display, get_mesh_display
+from visualization import CameraGeometries, get_downsampled_display, get_full_display, get_hybrid_display, get_mesh_display
 from raycasting import MeshRaycaster
 from controller.services import RegistrationService
 
@@ -404,6 +404,15 @@ class AppController:
         if display_mode == DisplayMode.MESH:
             total_faces = sum(len(m.triangles) for m in self._current_display_geometries if isinstance(m, o3d.geometry.TriangleMesh))
             print(f"[Display] {mode_name} mode ({total_faces:,} total faces)")
+        elif display_mode == DisplayMode.HYBRID:
+            total_faces = sum(len(m.triangles) for m in self._current_display_geometries if isinstance(m, o3d.geometry.TriangleMesh))
+            total_pts = sum(len(c.points) for c in self._current_display_geometries if isinstance(c, o3d.geometry.PointCloud))
+            if total_faces > 0 and total_pts > 0:
+                print(f"[Display] {mode_name} mode ({total_faces:,} faces, {total_pts:,} points)")
+            elif total_faces > 0:
+                print(f"[Display] {mode_name} mode ({total_faces:,} faces)")
+            else:
+                print(f"[Display] {mode_name} mode ({total_pts:,} points)")
         else:
             total_pts = sum(len(c.points) for c in self._current_display_geometries if isinstance(c, o3d.geometry.PointCloud))
             print(f"[Display] {mode_name} mode ({total_pts:,} total points)")
@@ -411,11 +420,14 @@ class AppController:
     def _refresh_accumulator_display(self):
         """Refresh the accumulator view with current display mode."""
         display_mode = self._accumulator_state.display_mode
+        reference_mesh = self._scene_state.current_mesh
         
         if display_mode == DisplayMode.MESH:
             # Get current model mesh to copy its appearance
-            reference_mesh = self._scene_state.current_mesh
             geometries = get_mesh_display(self._accumulator_state, reference_mesh=reference_mesh)
+        elif display_mode == DisplayMode.HYBRID:
+            # Hybrid: mesh of all except last, plus last as point cloud
+            geometries = get_hybrid_display(self._accumulator_state, reference_mesh=reference_mesh)
         elif display_mode == DisplayMode.DOWNSAMPLED:
             geometries = get_downsampled_display(self._accumulator_state)
         else:  # DisplayMode.FULL

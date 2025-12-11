@@ -11,7 +11,7 @@ from .camera_geometry import (
     create_single_camera_geometries,
     create_camera_geometries,
 )
-from .accumulator_display import get_downsampled_display, get_full_display, get_mesh_display
+from .accumulator_display import get_downsampled_display, get_full_display, get_hybrid_display, get_mesh_display
 
 __all__ = [
     'CameraGeometries',
@@ -21,6 +21,7 @@ __all__ = [
     'create_camera_geometries',
     'get_downsampled_display',
     'get_full_display',
+    'get_hybrid_display',
     'get_mesh_display',
 ]
 

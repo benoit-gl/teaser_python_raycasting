@@ -19,6 +19,7 @@ class DisplayMode(Enum):
     """Display modes for the accumulator view."""
     FULL = "full"
     DOWNSAMPLED = "downsampled"
+    HYBRID = "hybrid"
     MESH = "mesh"
 
 
@@ -329,7 +330,10 @@ class AccumulatorState(Observable):
     
     def cycle_display_mode(self) -> DisplayMode:
         """
-        Cycle through display modes: FULL -> DOWNSAMPLED -> MESH -> FULL.
+        Cycle through display modes.
+        
+        With multiple clouds: FULL -> DOWNSAMPLED -> HYBRID -> MESH -> FULL
+        With single cloud: FULL -> DOWNSAMPLED -> HYBRID -> FULL (skips MESH)
         
         Returns:
             The new display mode
@@ -337,8 +341,24 @@ class AccumulatorState(Observable):
         Notifies:
             'display_mode_changed' with display_mode
         """
-        modes = [DisplayMode.FULL, DisplayMode.DOWNSAMPLED, DisplayMode.MESH]
-        current_idx = modes.index(self._display_mode) if self._display_mode in modes else 0
+        # Define all possible modes
+        all_modes = [DisplayMode.FULL, DisplayMode.DOWNSAMPLED, DisplayMode.HYBRID, DisplayMode.MESH]
+        
+        # If only one cloud, skip MESH mode
+        if self.num_clouds == 1:
+            modes = [DisplayMode.FULL, DisplayMode.DOWNSAMPLED, DisplayMode.HYBRID]
+        else:
+            modes = all_modes
+        
+        # Find current mode index (handle case where current mode might not be in filtered list)
+        try:
+            current_idx = modes.index(self._display_mode)
+        except ValueError:
+            # Current mode not in filtered list (e.g., MESH when only 1 cloud), reset to first
+            current_idx = 0
+            self._display_mode = modes[0]
+        
+        # Cycle to next mode
         next_idx = (current_idx + 1) % len(modes)
         self._display_mode = modes[next_idx]
         self.notify('display_mode_changed', display_mode=self._display_mode)
