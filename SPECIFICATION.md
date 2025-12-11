@@ -121,8 +121,10 @@ visualization/camera_geometry.py
 
 | Constant | Value | Description |
 |----------|-------|-------------|
-| `DEFAULT_NUM_RAYS` | `5000` | Target number of rays |
+| `TARGET_NUM_POINTS` | `5000` | Target number of intersection points |
 | `DEFAULT_FOV_DEGREES` | `60` | Camera field of view |
+| `RAYCASTING_STRATEGY` | `"viewport"` | Strategy: "viewport" or "starburst" |
+| `STARBURST_SEED` | `42` | RNG seed for starburst ray distribution |
 | `RAYCASTING_CAMERA_POSITION` | `[0.5, -0.5, 0.1]` | Camera position |
 | `RAYCASTING_CAMERA_TARGET` | `[0.0, 0.0, 0.0]` | Camera look-at target |
 
@@ -203,11 +205,11 @@ PinholeCamera(
 
 ### 3. raycasting/raycaster.py
 
-**Purpose:** Casts rays from pinhole camera onto triangle mesh.
+**Purpose:** Casts rays from pinhole camera onto triangle mesh using selectable strategies.
 
 #### Class: `MeshRaycaster`
 
-Builds raycasting scene once and reuses for efficiency.
+Builds raycasting scene once and reuses for efficiency. Supports multiple raycasting strategies.
 
 **Constructor:**
 ```python
@@ -224,24 +226,42 @@ MeshRaycaster(mesh: o3d.geometry.TriangleMesh)
 
 **Methods:**
 
-##### `cast_from_camera(camera, return_ray_info=False)`
+##### `cast_from_camera(camera, strategy=None, return_ray_info=False)`
 
-Cast rays and return hit data.
+Cast rays and return hit data using the specified strategy.
 
 - **Input:**
-  - `camera`: `PinholeCamera` to cast from
+  - `camera`: `PinholeCamera` reference (used for transform in starburst mode)
+  - `strategy`: `"viewport"` or `"starburst"` (None uses config default)
   - `return_ray_info`: If True, also return ray origins/directions
 - **Output:**
   - `hit_points`: `ndarray[N, 3]` - Intersection points
   - `hit_normals`: `ndarray[N, 3]` - Surface normals
   - (optional) `ray_origins`, `ray_directions`
 
-##### `generate_point_cloud(camera, voxel_size=0.001, verbose=True)`
+**Raycasting Strategies:**
+
+| Strategy | Description |
+|----------|-------------|
+| `"viewport"` | Traditional pinhole camera grid (original behavior) |
+| `"starburst"` | Spherical rays from mesh center, uniformly distributed |
+
+**Starburst Strategy Details:**
+- Rays originate from the mesh bounding box center
+- Rays are bidirectional (infinite lines through the origin)
+- All mesh surfaces are double-sided
+- Multiple intersections per ray are collected
+- Uses uniform spherical sampling (inverse CDF method) to avoid pole concentration
+- Deterministic via `STARBURST_SEED` config
+- Stops when `TARGET_NUM_POINTS` intersections are reached
+
+##### `generate_point_cloud(camera, strategy=None, voxel_size=0.001, verbose=True)`
 
 Generate point cloud from camera raycasting.
 
 - **Input:**
   - `camera`: `PinholeCamera`
+  - `strategy`: `"viewport"` or `"starburst"` (None uses config default)
   - `voxel_size`: Downsampling voxel size (None to skip)
   - `verbose`: Print progress
 - **Output:**

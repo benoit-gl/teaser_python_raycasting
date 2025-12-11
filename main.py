@@ -28,7 +28,7 @@ import numpy as np
 
 from config import (
     MESH_COLOR,
-    DEFAULT_NUM_RAYS,
+    TARGET_NUM_POINTS,
     RAYCASTING_CAMERA_POSITION, RAYCASTING_CAMERA_TARGET, RAYCASTING_CAMERA_UP,
 )
 from geometry_data import load_teapot, load_bunny
@@ -72,7 +72,7 @@ def main():
     print("\n[2/4] Setting up camera...")
     
     raycaster = MeshRaycaster(current_mesh)
-    resolution = int(np.ceil(np.sqrt(DEFAULT_NUM_RAYS)))
+    resolution = int(np.ceil(np.sqrt(TARGET_NUM_POINTS)))
     
     camera = PinholeCamera(
         position=RAYCASTING_CAMERA_POSITION,

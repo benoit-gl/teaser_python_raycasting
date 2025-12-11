@@ -15,11 +15,17 @@ BACKGROUND_COLOR = [0.08, 0.08, 0.12]    # Dark blue-gray
 
 
 # =============================================================================
-# Raycasting Camera
+# Raycasting
 # =============================================================================
 
-DEFAULT_NUM_RAYS = 5000
+TARGET_NUM_POINTS = 5000
 DEFAULT_FOV_DEGREES = 60
+
+# Raycasting strategy: "viewport" (pinhole camera grid) or "starburst" (spherical rays)
+RAYCASTING_STRATEGY = "starburst"
+
+# Starburst-specific settings
+STARBURST_SEED = 42  # Deterministic random seed for ray distribution
 
 # Raycasting pinhole camera setup
 RAYCASTING_CAMERA_POSITION = [0.5, -0.5, 0.1]  # Location of pinhole camera
