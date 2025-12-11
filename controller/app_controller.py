@@ -17,7 +17,8 @@ import open3d as o3d
 from camera import PinholeCamera
 from config import (
     VIEWPORT_CAMERA_POSITION, VIEWPORT_CAMERA_TARGET, VIEWPORT_CAMERA_UP,
-    TEASER_VOXEL_SIZE, TEASER_DOWNSAMPLE_SAMPLES
+    TEASER_VOXEL_SIZE, TEASER_DOWNSAMPLE_SAMPLES,
+    RAYCASTING_STRATEGY
 )
 from model import SceneState, AccumulatorState
 from view import SceneView, CameraPreviewView, AccumulatorView
@@ -92,6 +93,9 @@ class AppController:
         
         # Display clouds currently in accumulator view
         self._current_display_clouds: List[o3d.geometry.PointCloud] = []
+        
+        # Raycasting strategy (initialized from config, can be changed at runtime)
+        self._raycasting_strategy: str = RAYCASTING_STRATEGY
     
     # =========================================================================
     # Public Properties (Accessors)
@@ -171,6 +175,16 @@ class AppController:
     def quit_requested(self, value: bool):
         """Set the quit requested flag."""
         self._quit_requested = value
+    
+    @property
+    def raycasting_strategy(self) -> str:
+        """Get the current raycasting strategy ('viewport' or 'starburst')."""
+        return self._raycasting_strategy
+    
+    @raycasting_strategy.setter
+    def raycasting_strategy(self, value: str):
+        """Set the raycasting strategy."""
+        self._raycasting_strategy = value
     
     def update_preview_color(self):
         """Update the live point cloud preview color. Public interface for commands."""
@@ -500,7 +514,7 @@ class AppController:
         
         # Group controls for better display
         toggle_keys = ['M', 'C', 'V']
-        action_keys = ['SPACE', 'DEL', 'X', 'G', 'Z']
+        action_keys = ['SPACE', 'DEL', 'X', 'A', 'G', 'Z']
         system_keys = ['Q']
         
         # Print toggle controls

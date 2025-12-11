@@ -73,7 +73,9 @@ class SpawnCommand(Command):
         
         print(f"[Spawn] Raycasting at {multiplier}x resolution: {original_width}x{original_height} -> {new_width}x{new_height}")
         hit_points, hit_normals = ctrl.raycaster.cast_from_camera(
-            highres_camera, starburst_seed=dynamic_seed
+            highres_camera,
+            strategy=ctrl.raycasting_strategy,
+            starburst_seed=dynamic_seed
         )
         
         if len(hit_points) == 0:

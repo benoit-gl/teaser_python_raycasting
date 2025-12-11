@@ -109,7 +109,9 @@ class RaycastSyncHandler:
         # Uses same seed calculation as spawn to preview what next snapshot will look like
         dynamic_seed = STARBURST_SEED + ctrl.accumulator_state.num_clouds
         hit_points, hit_normals = ctrl.raycaster.cast_from_camera(
-            new_camera, starburst_seed=dynamic_seed
+            new_camera,
+            strategy=ctrl.raycasting_strategy,
+            starburst_seed=dynamic_seed
         )
         
         point_cloud = ctrl.point_cloud

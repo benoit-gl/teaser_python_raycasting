@@ -19,6 +19,7 @@ from controller.commands import (
     ZoomFitCommand,
     ToggleDisplayModeCommand,
     QuitCommand,
+    CycleStrategyCommand,
 )
 
 if TYPE_CHECKING:
@@ -53,6 +54,7 @@ class InputHandler:
     KEY_M = ord('M')
     KEY_C = ord('C')
     KEY_V = ord('V')
+    KEY_A = ord('A')
     KEY_DELETE = 261  # GLFW key code for DELETE
     
     # Map of key codes to action names
@@ -66,6 +68,7 @@ class InputHandler:
         KEY_M: 'toggle_mesh',
         KEY_C: 'toggle_camera',
         KEY_V: 'toggle_points',
+        KEY_A: 'cycle_strategy',
         KEY_DELETE: 'delete_last',
     }
     
@@ -110,6 +113,7 @@ class InputHandler:
             'toggle_mesh': ToggleVisibilityCommand(ctrl, 'M'),
             'toggle_camera': ToggleVisibilityCommand(ctrl, 'C'),
             'toggle_points': ToggleVisibilityCommand(ctrl, 'V'),
+            'cycle_strategy': CycleStrategyCommand(ctrl),
             'delete_last': DeleteLastCommand(ctrl),
         }
     
@@ -209,6 +213,7 @@ class InputHandler:
             cls.KEY_M: 'M',
             cls.KEY_C: 'C',
             cls.KEY_V: 'V',
+            cls.KEY_A: 'A',
             cls.KEY_DELETE: 'DEL',
         }
         
@@ -222,6 +227,7 @@ class InputHandler:
             'toggle_mesh': 'Toggle mesh visibility',
             'toggle_camera': 'Toggle camera visibility',
             'toggle_points': 'Toggle point cloud visibility',
+            'cycle_strategy': 'Cycle raycasting strategy (viewport/starburst)',
             'delete_last': 'Delete last snapshot',
         }
         

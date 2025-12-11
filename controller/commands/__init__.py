@@ -14,6 +14,7 @@ from controller.commands.delete_command import DeleteLastCommand
 from controller.commands.zoom_fit_command import ZoomFitCommand
 from controller.commands.display_mode_command import ToggleDisplayModeCommand
 from controller.commands.quit_command import QuitCommand
+from controller.commands.cycle_strategy_command import CycleStrategyCommand
 
 __all__ = [
     'Command',
@@ -25,5 +26,6 @@ __all__ = [
     'ZoomFitCommand',
     'ToggleDisplayModeCommand',
     'QuitCommand',
+    'CycleStrategyCommand',
 ]
 
