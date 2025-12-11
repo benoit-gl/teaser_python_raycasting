@@ -76,7 +76,9 @@ class AppController:
         self._frustum_scale: float = 0.02
         self._marker_scale: float = 0.015
         
-        # Geometry references for toggles
+        # Toggle geometry management (single source of truth)
+        # Maps toggle keys ('M', 'C', 'V') to lists of geometry objects
+        # The controller owns this mapping and handles all visibility changes
         self._toggle_geometries: Dict[str, List[o3d.geometry.Geometry3D]] = {}
         
         # Display clouds currently in accumulator view
@@ -235,14 +237,11 @@ class AppController:
         for i, geom in enumerate(camera_geometries):
             self._scene_view.add_geometry(f"camera_{i}", geom, reset_bounding_box=False)
         
-        # Set up toggle groups
+        # Set up toggle groups (controller owns toggle management)
+        # 'M' = mesh, 'C' = camera geometries, 'V' = point cloud
         self._toggle_geometries['M'] = [mesh]
-        self._toggle_geometries['C'] = camera_geometries
+        self._toggle_geometries['C'] = list(camera_geometries)  # Copy to avoid mutation issues
         self._toggle_geometries['V'] = [self._point_cloud]
-        
-        self._scene_view.add_toggle_group('M', ['mesh'])
-        self._scene_view.add_toggle_group('V', ['point_cloud'])
-        self._scene_view.add_toggle_group('C', [f"camera_{i}" for i in range(len(camera_geometries))])
         
         # Set initial camera position
         self._scene_view.set_initial_camera(

@@ -3,9 +3,13 @@ SceneView - Main 3D viewport for external scene visualization.
 
 Displays the mesh, point cloud, and camera geometries from an external viewpoint.
 Extends BaseView with scene-specific configuration.
+
+Note: Visibility toggle management is handled by the AppController, which maintains
+the authoritative mapping of toggle keys to geometry objects. This view focuses
+on rendering and camera control.
 """
 
-from typing import List, Optional, Dict
+from typing import List, Optional
 import numpy as np
 import open3d as o3d
 
@@ -19,8 +23,10 @@ class SceneView(BaseView):
     
     Features:
     - Displays mesh, point cloud, and camera visualization geometries
-    - Supports visibility toggles for different geometry groups
     - Configurable initial camera pose
+    - Geometry replacement for model switching
+    
+    Note: Visibility toggles are managed by the controller, not this view.
     
     Example:
         view = SceneView()
@@ -59,9 +65,6 @@ class SceneView(BaseView):
             point_size=point_size,
             line_width=line_width
         )
-        
-        # Track geometry groups for toggle operations
-        self._toggle_groups: Dict[str, List[str]] = {}
     
     def set_initial_camera(
         self,
@@ -88,40 +91,6 @@ class SceneView(BaseView):
             front = front / norm
         
         self.set_camera_pose(look_at, front, up)
-    
-    def add_toggle_group(self, group_key: str, geometry_names: List[str]):
-        """
-        Register a group of geometries that can be toggled together.
-        
-        Args:
-            group_key: Key identifier for the group (e.g., 'M' for mesh)
-            geometry_names: List of geometry names in this group
-        """
-        self._toggle_groups[group_key.upper()] = geometry_names
-    
-    def get_toggle_group(self, group_key: str) -> List[str]:
-        """Get geometry names in a toggle group."""
-        return self._toggle_groups.get(group_key.upper(), [])
-    
-    def set_group_visibility(self, group_key: str, visible: bool):
-        """
-        Set visibility for all geometries in a toggle group.
-        
-        Args:
-            group_key: Key identifier for the group
-            visible: Whether the group should be visible
-        """
-        group_key = group_key.upper()
-        if group_key not in self._toggle_groups:
-            return
-        
-        for name in self._toggle_groups[group_key]:
-            geom = self.get_geometry(name)
-            if geom is not None:
-                if visible:
-                    self._vis.add_geometry(geom, reset_bounding_box=False)
-                else:
-                    self._vis.remove_geometry(geom, reset_bounding_box=False)
     
     def replace_geometry(
         self,
