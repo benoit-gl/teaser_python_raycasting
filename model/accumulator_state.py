@@ -1,8 +1,9 @@
 """
 AccumulatorState - State management for accumulated point cloud snapshots.
 
-Pure model class that manages point cloud storage, transformations, and
-registration. Display logic is handled separately in the view layer.
+Pure model class that manages point cloud storage and transformations.
+Display logic is handled in the view layer; registration is handled by
+RegistrationService in the controller layer.
 """
 
 from typing import List, Optional, Tuple
@@ -11,8 +12,6 @@ import open3d as o3d
 
 from config import TEASER_VOXEL_SIZE, TEASER_DOWNSAMPLE_SAMPLES
 from model.observable import Observable
-from registration.downsampling import downsample_point_cloud, DownsampleMethod
-from registration.teaser import register_point_clouds
 
 
 class AccumulatorState(Observable):
@@ -325,97 +324,42 @@ class AccumulatorState(Observable):
         return self._is_downsampled_mode
     
     # =========================================================================
-    # Registration
+    # Transform Management (for use by RegistrationService)
     # =========================================================================
     
-    def perform_registration(self, verbose: bool = True) -> float:
+    def set_cloud_transform(self, index: int, transform: np.ndarray) -> None:
         """
-        Perform TEASER++ registration on accumulated point cloud snapshots.
+        Set the transformation matrix for a specific cloud.
         
-        Requires at least 2 snapshots. Registers each new cloud against all
-        previously accumulated clouds merged together. Original clouds remain unchanged;
-        only transformation matrices are updated.
-        
-        Transformation matrices are updated incrementally:
-        T_new = dT @ T_old, where dT is the incremental transform from TEASER++.
+        This method is intended for use by RegistrationService after computing
+        new transforms. It does not notify listeners; use notify_registration_complete()
+        after all transforms are updated.
         
         Args:
-            verbose: If True, print progress information
-            
-        Returns:
-            Total TEASER++ solve time in milliseconds
+            index: Index of the cloud to update
+            transform: 4x4 transformation matrix
             
         Raises:
-            ValueError: If fewer than 2 snapshots are available
+            IndexError: If index is out of range
+        """
+        if index < 0 or index >= len(self._cloud_transforms):
+            raise IndexError(f"Cloud index {index} out of range (have {len(self._cloud_transforms)} clouds)")
+        self._cloud_transforms[index] = transform.copy()
+    
+    def notify_registration_complete(self, total_time_ms: float) -> None:
+        """
+        Notify listeners that registration has completed.
+        
+        This method is intended for use by RegistrationService after updating
+        all transformation matrices.
+        
+        Args:
+            total_time_ms: Total time taken by the registration solver
             
         Notifies:
             'registration_complete' with total_time_ms
         """
-        if len(self._original_clouds) < 2:
-            raise ValueError(
-                f"Need at least 2 snapshots for registration (have {len(self._original_clouds)})"
-            )
-        
-        if verbose:
-            print("=" * 60)
-            print("  TEASER++ REGISTRATION")
-            print("=" * 60)
-            print(f"[TEASER++] Registering {len(self._original_clouds)} point cloud snapshots...")
-        
-        voxel_size = self._teaser_voxel_size
-        n_samples = self._downsample_n_samples
-        downsample_method = DownsampleMethod.FPS
-        total_time_ms = 0.0
-        
-        # Register each cloud (starting from index 1) against all previous clouds merged
-        for i in range(1, len(self._original_clouds)):
-            # Merge all previous clouds (0 to i-1) as reference
-            ref_cloud = self.merge_clouds(0, i)
-            
-            if len(ref_cloud.points) == 0:
-                if verbose:
-                    print(f"[TEASER++] Warning: No points in merged reference cloud, skipping cloud #{i+1}")
-                continue
-            
-            # Get source cloud with current transformation applied
-            src_cloud = self.get_transformed_cloud(i)
-            
-            if verbose:
-                print(f"\n[TEASER++] Registering cloud #{i+1} against merged clouds 1-{i} ({len(ref_cloud.points)} reference points)...")
-            
-            try:
-                # Use the registration module
-                result = register_point_clouds(
-                    ref_cloud=ref_cloud,
-                    src_cloud=src_cloud,
-                    voxel_size=voxel_size,
-                    n_samples=n_samples,
-                    downsample_method=downsample_method,
-                    verbose=verbose
-                )
-                
-                total_time_ms += result.solve_time_ms
-                
-                # Update the transformation matrix: T_new = dT @ T_old
-                self._cloud_transforms[i] = result.transform @ self._cloud_transforms[i]
-                
-                if verbose:
-                    print(f"[TEASER++] Cloud #{i+1} registered successfully")
-                
-            except ValueError as e:
-                if verbose:
-                    print(f"[TEASER++] Warning: {e}, skipping cloud #{i+1}")
-                continue
-        
-        if verbose:
-            print("=" * 60)
-            print(f"[TEASER++] Registration complete!")
-            print(f"           Total TEASER++ solve time: {total_time_ms:.2f} ms")
-            print("=" * 60)
-        
         self.notify('registration_complete', total_time_ms=total_time_ms)
-        
-        return total_time_ms
     
     # =========================================================================
     # Cleanup

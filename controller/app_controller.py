@@ -7,6 +7,7 @@ Orchestrates the MVC components:
 - Runs the event loop
 - Handles user input via InputHandler and Commands
 - Synchronizes camera state between views
+- Creates and manages services (RegistrationService)
 """
 
 from typing import List, Tuple, Optional, Dict
@@ -15,12 +16,14 @@ import open3d as o3d
 
 from camera import PinholeCamera
 from config import (
-    VIEWPORT_CAMERA_POSITION, VIEWPORT_CAMERA_TARGET, VIEWPORT_CAMERA_UP
+    VIEWPORT_CAMERA_POSITION, VIEWPORT_CAMERA_TARGET, VIEWPORT_CAMERA_UP,
+    TEASER_VOXEL_SIZE, TEASER_DOWNSAMPLE_SAMPLES
 )
 from model import SceneState, AccumulatorState
 from view import SceneView, CameraPreviewView, AccumulatorView
 from visualization import CameraGeometries, get_downsampled_display, get_full_display
 from raycasting import MeshRaycaster
+from controller.services import RegistrationService
 
 
 class AppController:
@@ -49,6 +52,12 @@ class AppController:
         # Models
         self._scene_state: SceneState = SceneState()
         self._accumulator_state: AccumulatorState = AccumulatorState()
+        
+        # Services (created here, used by commands)
+        self._registration_service: RegistrationService = RegistrationService(
+            voxel_size=TEASER_VOXEL_SIZE,
+            n_samples=TEASER_DOWNSAMPLE_SAMPLES
+        )
         
         # Views (created during initialize)
         self._scene_view: Optional[SceneView] = None
@@ -149,6 +158,11 @@ class AppController:
         return self._toggle_geometries
     
     @property
+    def registration_service(self) -> RegistrationService:
+        """Get the registration service."""
+        return self._registration_service
+    
+    @property
     def quit_requested(self) -> bool:
         """Check if quit has been requested."""
         return self._quit_requested
@@ -208,7 +222,7 @@ class AppController:
         
         # Create input handler and register callbacks on all views
         from controller.input_handler import InputHandler
-        self._input_handler = InputHandler(self)
+        self._input_handler = InputHandler(self, self._registration_service)
         self._register_input_handlers()
         
         # Create sync handlers

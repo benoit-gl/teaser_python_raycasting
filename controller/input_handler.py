@@ -5,7 +5,7 @@ Centralizes key binding definitions and routes input to the appropriate
 command objects. This decouples input handling from business logic.
 """
 
-from typing import Dict, Callable, TYPE_CHECKING
+from typing import Dict, Callable, Optional, TYPE_CHECKING
 import open3d as o3d
 
 from config import SPAWN_RESOLUTION_MULTIPLIER
@@ -23,6 +23,7 @@ from controller.commands import (
 
 if TYPE_CHECKING:
     from controller.app_controller import AppController
+    from controller.services import RegistrationService
 
 
 class InputHandler:
@@ -68,14 +69,21 @@ class InputHandler:
         KEY_DELETE: 'delete_last',
     }
     
-    def __init__(self, controller: 'AppController'):
+    def __init__(
+        self,
+        controller: 'AppController',
+        registration_service: Optional['RegistrationService'] = None
+    ):
         """
         Initialize the input handler.
         
         Args:
             controller: The application controller to route commands to
+            registration_service: Service for TEASER++ registration (optional,
+                                  will be created with defaults if not provided)
         """
         self._controller = controller
+        self._registration_service = registration_service
         self._commands = self._create_commands()
     
     def _create_commands(self) -> Dict[str, Command]:
@@ -87,12 +95,17 @@ class InputHandler:
         """
         ctrl = self._controller
         
+        # Create registration service if not provided
+        if self._registration_service is None:
+            from controller.services import RegistrationService
+            self._registration_service = RegistrationService()
+        
         return {
             'spawn': SpawnCommand(ctrl),
             'quit': QuitCommand(ctrl),
             'toggle_display_mode': ToggleDisplayModeCommand(ctrl),
             'switch_model': ModelSwitchCommand(ctrl),
-            'register': RegisterCommand(ctrl),
+            'register': RegisterCommand(ctrl, self._registration_service),
             'zoom_fit': ZoomFitCommand(ctrl),
             'toggle_mesh': ToggleVisibilityCommand(ctrl, 'M'),
             'toggle_camera': ToggleVisibilityCommand(ctrl, 'C'),
