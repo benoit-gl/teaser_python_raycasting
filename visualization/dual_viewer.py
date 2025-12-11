@@ -18,7 +18,7 @@ from config import (
     POINT_SIZE, LINE_WIDTH, CAMERA_VIEW_POINT_SIZE
 )
 from visualization.camera_geometry import create_camera_frustum, create_camera_marker
-from registration import register_point_clouds, DownsampleMethod
+from registration import register_point_clouds, downsample_point_cloud, DownsampleMethod
 from raycasting import MeshRaycaster
 
 
@@ -80,6 +80,11 @@ class DualViewer:
         
         # TEASER++ registration voxel size for FPFH features
         self._teaser_voxel_size: float = 0.01
+        
+        # Downsampled display toggle
+        self._show_downsampled: bool = False
+        self._downsample_n_samples: int = 2000
+        self._current_display_geoms: List[o3d.geometry.PointCloud] = []  # What's currently in visualizer
         
         # Model carousel state
         self._models: List[tuple] = []  # List of (name, mesh) tuples
@@ -178,9 +183,18 @@ class DualViewer:
         display.normals = o3d.utility.Vector3dVector(transformed_normals)
         display.colors = o3d.utility.Vector3dVector(colors)
         
-        # Notify visualizer
-        if self._accumulator_view is not None:
-            self._accumulator_view.update_geometry(display)
+        # Update visualizer - need to swap geometry if showing downsampled
+        if self._accumulator_view is not None and index < len(self._current_display_geoms):
+            old_geom = self._current_display_geoms[index]
+            self._accumulator_view.remove_geometry(old_geom, reset_bounding_box=False)
+            
+            if self._show_downsampled:
+                new_geom = downsample_point_cloud(display, self._downsample_n_samples, DownsampleMethod.FPS)
+            else:
+                new_geom = display
+            
+            self._accumulator_view.add_geometry(new_geom, reset_bounding_box=False)
+            self._current_display_geoms[index] = new_geom
     
     def set_main_view(
         self,
@@ -697,14 +711,19 @@ class DualViewer:
         transform = np.eye(4)
         self._cloud_transforms.append(transform)
         
-        # Add display cloud to visualizer
-        self._accumulator_view.add_geometry(display, reset_bounding_box=False)
+        # Add to visualizer (downsampled on-the-fly if toggle is set)
+        if self._show_downsampled:
+            geom = downsample_point_cloud(display, self._downsample_n_samples, DownsampleMethod.FPS)
+        else:
+            geom = display
+        self._accumulator_view.add_geometry(geom, reset_bounding_box=False)
+        self._current_display_geoms.append(geom)
         
         # On first addition, auto-zoom to fit the cloud
         if len(self._original_clouds) == 1:
             self._zoom_to_fit_accumulator()
         
-        print(f"[Accumulator] Added snapshot #{len(self._original_clouds)} ({len(original.points)} points, transform=identity)")
+        print(f"[Accumulator] Added snapshot #{len(self._original_clouds)} ({len(original.points)} points)")
     
     def _zoom_to_fit_accumulator(self):
         """
@@ -947,12 +966,10 @@ class DualViewer:
             print("[Delete] No snapshots to remove")
             return
         
-        # Get the display cloud to remove from visualizer
-        display_cloud = self._display_clouds[-1]
-        
         # Remove from visualizer
-        if self._accumulator_view is not None:
-            self._accumulator_view.remove_geometry(display_cloud, reset_bounding_box=False)
+        if self._accumulator_view is not None and len(self._current_display_geoms) > 0:
+            self._accumulator_view.remove_geometry(self._current_display_geoms[-1], reset_bounding_box=False)
+            self._current_display_geoms.pop()
         
         # Remove from all lists
         removed_original = self._original_clouds.pop()
@@ -971,6 +988,43 @@ class DualViewer:
                 self._camera_view.update_geometry(self._point_cloud)
         
         print(f"[Delete] Removed snapshot #{len(self._original_clouds) + 1} ({len(removed_original.points)} points), {len(self._original_clouds)} remaining")
+    
+    def _toggle_downsampled_display(self):
+        """
+        Toggle between full and downsampled point cloud display in the accumulator view.
+        """
+        if self._accumulator_view is None:
+            print("[Display] Accumulator view not available")
+            return
+        
+        if len(self._display_clouds) == 0:
+            print("[Display] No snapshots to toggle")
+            return
+        
+        # Remove all current geometries
+        for geom in self._current_display_geoms:
+            self._accumulator_view.remove_geometry(geom, reset_bounding_box=False)
+        self._current_display_geoms.clear()
+        
+        # Toggle the flag
+        self._show_downsampled = not self._show_downsampled
+        
+        # Re-add with new display mode
+        for display in self._display_clouds:
+            if self._show_downsampled:
+                geom = downsample_point_cloud(display, self._downsample_n_samples, DownsampleMethod.FPS)
+            else:
+                geom = display
+            self._accumulator_view.add_geometry(geom, reset_bounding_box=False)
+            self._current_display_geoms.append(geom)
+        
+        # Report
+        if self._show_downsampled:
+            total_pts = sum(len(g.points) for g in self._current_display_geoms)
+            print(f"[Display] DOWNSAMPLED mode ({total_pts:,} total points)")
+        else:
+            total_pts = sum(len(c.points) for c in self._display_clouds)
+            print(f"[Display] FULL mode ({total_pts:,} total points)")
     
     def _get_transformed_cloud(self, index: int) -> o3d.geometry.PointCloud:
         """
@@ -1077,6 +1131,7 @@ class DualViewer:
         """
         SPACEBAR_KEY = 32
         Q_KEY = ord('Q')
+        X_KEY = ord('X')  # eXchange display mode (full/downsampled)
         F_KEY = ord('F')
         G_KEY = ord('G')
         Z_KEY = ord('Z')
@@ -1109,8 +1164,13 @@ class DualViewer:
             self._zoom_to_fit_accumulator()
             return False
         
+        def toggle_downsampled_callback(v):
+            self._toggle_downsampled_display()
+            return False
+        
         vis.register_key_callback(Q_KEY, quit_callback)
         vis.register_key_callback(SPACEBAR_KEY, spawn_callback)
+        vis.register_key_callback(X_KEY, toggle_downsampled_callback)
         vis.register_key_callback(F_KEY, switch_callback)
         vis.register_key_callback(G_KEY, registration_callback)
         vis.register_key_callback(Z_KEY, zoom_fit_callback)
@@ -1229,6 +1289,7 @@ class DualViewer:
         # Snapshot and registration
         print(f"    [SPACE] Take snapshot (4x resolution, added to accumulator)")
         print(f"    [DEL] Delete last snapshot from accumulator")
+        print(f"    [X] eXchange display - toggle full/downsampled clouds in accumulator")
         print(f"    [G] Global registration (TEASER++) on accumulated snapshots")
         print(f"    [Z] Zoom to fit - re-center accumulator view to show all clouds")
         

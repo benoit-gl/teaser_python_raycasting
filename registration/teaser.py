@@ -1,0 +1,249 @@
+"""
+TEASER++ point cloud registration utilities.
+
+This module provides functions for registering point clouds using TEASER++,
+including feature extraction, correspondence finding, and robust transformation estimation.
+"""
+
+import time
+from dataclasses import dataclass
+from typing import Optional, Tuple
+
+import numpy as np
+import open3d as o3d
+from scipy.spatial import cKDTree
+import teaserpp_python
+
+from registration.downsampling import downsample_point_cloud, DownsampleMethod
+
+
+@dataclass
+class RegistrationResult:
+    """Result of a TEASER++ registration."""
+    transform: np.ndarray           # 4x4 transformation matrix
+    rotation: np.ndarray            # 3x3 rotation matrix
+    translation: np.ndarray         # 3-element translation vector
+    valid: bool                     # Whether the solution is valid
+    solve_time_ms: float            # Time taken by TEASER++ solver
+    num_correspondences: int        # Number of putative correspondences
+    num_inliers_max_clique: int     # Inliers from max clique stage
+    num_inliers_rotation: int       # Inliers from rotation estimation
+    num_inliers_translation: int    # Inliers from translation estimation
+
+
+def extract_fpfh_features(pcd: o3d.geometry.PointCloud, voxel_size: float) -> np.ndarray:
+    """
+    Extract FPFH features from a point cloud.
+    
+    Args:
+        pcd: Open3D point cloud (will be modified - normals estimated if missing)
+        voxel_size: Voxel size for radius computation
+        
+    Returns:
+        FPFH features as Nx33 numpy array
+    """
+    radius_normal = voxel_size * 2
+    pcd.estimate_normals(
+        o3d.geometry.KDTreeSearchParamHybrid(radius=radius_normal, max_nn=30))
+    
+    radius_feature = voxel_size * 5
+    fpfh = o3d.pipelines.registration.compute_fpfh_feature(
+        pcd, o3d.geometry.KDTreeSearchParamHybrid(radius=radius_feature, max_nn=100))
+    return np.array(fpfh.data).T
+
+
+def find_correspondences(
+    feats_ref: np.ndarray,
+    feats_src: np.ndarray,
+    mutual_filter: bool = True
+) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Find point correspondences based on FPFH feature similarity.
+    
+    Args:
+        feats_ref: FPFH features from reference point cloud (Nx33)
+        feats_src: FPFH features from source point cloud (Mx33)
+        mutual_filter: If True, only keep mutually nearest neighbors
+        
+    Returns:
+        Tuple of (indices_in_ref, indices_in_src)
+    """
+    # Find nearest neighbors from ref to src
+    tree_src = cKDTree(feats_src)
+    _, nns_ref_to_src = tree_src.query(feats_ref, k=1, workers=-1)
+    corres_ref_idx = np.arange(len(nns_ref_to_src))
+    corres_src_idx = nns_ref_to_src
+    
+    if not mutual_filter:
+        return corres_ref_idx, corres_src_idx
+    
+    # Find nearest neighbors from src to ref
+    tree_ref = cKDTree(feats_ref)
+    _, nns_src_to_ref = tree_ref.query(feats_src, k=1, workers=-1)
+    
+    # Keep only mutual correspondences
+    mutual_mask = (nns_src_to_ref[corres_src_idx] == corres_ref_idx)
+    corres_ref_idx = corres_ref_idx[mutual_mask]
+    corres_src_idx = corres_src_idx[mutual_mask]
+    
+    return corres_ref_idx, corres_src_idx
+
+
+def create_teaser_solver(noise_bound: float) -> teaserpp_python.RobustRegistrationSolver:
+    """
+    Create and configure a TEASER++ solver.
+    
+    Args:
+        noise_bound: Expected noise bound for the registration
+        
+    Returns:
+        Configured TEASER++ solver
+    """
+    solver_params = teaserpp_python.RobustRegistrationSolver.Params()
+    solver_params.cbar2 = 1.0
+    solver_params.noise_bound = noise_bound
+    solver_params.estimate_scaling = False
+    solver_params.inlier_selection_mode = \
+        teaserpp_python.RobustRegistrationSolver.INLIER_SELECTION_MODE.PMC_EXACT
+    solver_params.rotation_tim_graph = \
+        teaserpp_python.RobustRegistrationSolver.INLIER_GRAPH_FORMULATION.CHAIN
+    solver_params.rotation_estimation_algorithm = \
+        teaserpp_python.RobustRegistrationSolver.ROTATION_ESTIMATION_ALGORITHM.GNC_TLS
+    solver_params.rotation_gnc_factor = 1.4
+    solver_params.rotation_max_iterations = 10000
+    solver_params.rotation_cost_threshold = 1e-16
+    return teaserpp_python.RobustRegistrationSolver(solver_params)
+
+
+def _get_solver_metrics(solver, num_correspondences: int) -> Tuple[int, int, int]:
+    """
+    Extract inlier counts from TEASER++ solver.
+    
+    Returns:
+        Tuple of (max_clique_inliers, rotation_inliers, translation_inliers)
+    """
+    try:
+        max_clique_inliers = solver.getInlierMaxClique()
+        num_max_clique = len(max_clique_inliers) if max_clique_inliers is not None else 0
+    except:
+        num_max_clique = 0
+    
+    try:
+        rotation_inliers = solver.getRotationInliers()
+        num_rotation_inliers = len(rotation_inliers) if rotation_inliers is not None else 0
+    except:
+        num_rotation_inliers = 0
+    
+    try:
+        translation_inliers = list(solver.translation_inliers) if hasattr(solver, 'translation_inliers') else []
+        num_translation_inliers = len(translation_inliers)
+    except:
+        num_translation_inliers = 0
+    
+    return num_max_clique, num_rotation_inliers, num_translation_inliers
+
+
+def register_point_clouds(
+    ref_cloud: o3d.geometry.PointCloud,
+    src_cloud: o3d.geometry.PointCloud,
+    voxel_size: float = 0.01,
+    n_samples: int = 500,
+    downsample_method: DownsampleMethod = DownsampleMethod.FPS,
+    noise_bound: Optional[float] = None,
+    verbose: bool = True
+) -> RegistrationResult:
+    """
+    Register a source point cloud to a reference point cloud using TEASER++.
+    
+    This function performs the complete registration pipeline:
+    1. Downsample both point clouds
+    2. Extract FPFH features
+    3. Find correspondences via mutual nearest neighbors
+    4. Run TEASER++ robust registration
+    
+    Args:
+        ref_cloud: Reference point cloud (target)
+        src_cloud: Source point cloud (to be transformed)
+        voxel_size: Voxel size for FPFH feature computation radius
+        n_samples: Target number of points after downsampling
+        downsample_method: Method for downsampling (default: FPS for determinism)
+        noise_bound: Expected noise bound for TEASER++ (default: voxel_size)
+        verbose: If True, print progress and metrics
+        
+    Returns:
+        RegistrationResult containing the transformation and metrics
+        
+    Raises:
+        ValueError: If fewer than 3 correspondences are found
+    """
+    if noise_bound is None:
+        noise_bound = voxel_size
+    
+    # Downsample point clouds
+    ref_down = downsample_point_cloud(ref_cloud, n_samples, method=downsample_method)
+    src_down = downsample_point_cloud(src_cloud, n_samples, method=downsample_method)
+    
+    if verbose:
+        print(f"[TEASER++] Reference: {len(ref_cloud.points)} pts -> {len(ref_down.points)} ({downsample_method.value})")
+        print(f"[TEASER++] Source: {len(src_cloud.points)} pts -> {len(src_down.points)} ({downsample_method.value})")
+    
+    # Extract FPFH features
+    ref_feats = extract_fpfh_features(ref_down, voxel_size)
+    src_feats = extract_fpfh_features(src_down, voxel_size)
+    
+    # Get point coordinates in 3xN format for TEASER++
+    ref_xyz = np.asarray(ref_down.points).T
+    src_xyz = np.asarray(src_down.points).T
+    
+    # Find correspondences
+    corrs_ref, corrs_src = find_correspondences(ref_feats, src_feats, mutual_filter=True)
+    num_correspondences = len(corrs_ref)
+    
+    if verbose:
+        print(f"[TEASER++] Found {num_correspondences} putative correspondences")
+    
+    if num_correspondences < 3:
+        raise ValueError(f"Insufficient correspondences: {num_correspondences} (need at least 3)")
+    
+    # Extract corresponding points
+    ref_corr = ref_xyz[:, corrs_ref]  # 3xK
+    src_corr = src_xyz[:, corrs_src]  # 3xK
+    
+    # Run TEASER++ registration
+    solver = create_teaser_solver(noise_bound)
+    
+    start_time = time.perf_counter()
+    solver.solve(src_corr, ref_corr)
+    solve_time_ms = (time.perf_counter() - start_time) * 1000
+    
+    solution = solver.getSolution()
+    
+    # Get metrics
+    num_max_clique, num_rotation, num_translation = _get_solver_metrics(solver, num_correspondences)
+    
+    # Build transformation matrix
+    transform = np.eye(4)
+    transform[:3, :3] = solution.rotation
+    transform[:3, 3] = solution.translation
+    
+    # Check validity
+    is_valid = getattr(solution, 'valid', True)
+    
+    if verbose:
+        print(f"[TEASER++] Solve time: {solve_time_ms:.2f} ms")
+        print(f"[TEASER++] Inliers - Max clique: {num_max_clique}, Rotation: {num_rotation}, Translation: {num_translation}")
+        print(f"[TEASER++] Rotation:\n{solution.rotation}")
+        print(f"[TEASER++] Translation: {solution.translation}")
+    
+    return RegistrationResult(
+        transform=transform,
+        rotation=solution.rotation,
+        translation=solution.translation,
+        valid=is_valid,
+        solve_time_ms=solve_time_ms,
+        num_correspondences=num_correspondences,
+        num_inliers_max_clique=num_max_clique,
+        num_inliers_rotation=num_rotation,
+        num_inliers_translation=num_translation
+    )
+
