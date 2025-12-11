@@ -2,7 +2,8 @@
 Registration utilities for point cloud alignment.
 
 This package provides utilities for point cloud registration including
-downsampling, feature extraction, and transformation estimation.
+downsampling, feature extraction, transformation estimation, and point cloud
+accumulation for multi-view registration.
 """
 
 from registration.downsampling import downsample_point_cloud, DownsampleMethod
@@ -13,6 +14,7 @@ from registration.teaser import (
     find_correspondences,
     create_teaser_solver
 )
+from registration.accumulator import PointCloudAccumulator
 
 __all__ = [
     # Downsampling
@@ -24,5 +26,7 @@ __all__ = [
     'extract_fpfh_features',
     'find_correspondences',
     'create_teaser_solver',
+    # Point cloud accumulation
+    'PointCloudAccumulator',
 ]
 

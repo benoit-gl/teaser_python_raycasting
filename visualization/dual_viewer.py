@@ -5,8 +5,7 @@ Provides a main view (external perspective) and a camera view (from the
 raycasting camera's perspective), running simultaneously.
 """
 
-from typing import List, Dict, Callable, Optional
-import time
+from typing import List, Dict, Optional
 import numpy as np
 import open3d as o3d
 
@@ -18,7 +17,7 @@ from config import (
     POINT_SIZE, LINE_WIDTH, CAMERA_VIEW_POINT_SIZE
 )
 from visualization.camera_geometry import create_camera_frustum, create_camera_marker
-from registration import register_point_clouds, downsample_point_cloud, DownsampleMethod
+from registration import downsample_point_cloud, DownsampleMethod, PointCloudAccumulator
 from raycasting import MeshRaycaster
 
 
@@ -60,31 +59,12 @@ class DualViewer:
         
         # Accumulator view - shows all snapshots overlapping
         self._accumulator_view: Optional[o3d.visualization.VisualizerWithKeyCallback] = None
-        # Original clouds stored in camera local frame (immutable after creation)
-        self._original_clouds: List[o3d.geometry.PointCloud] = []
-        # Display clouds (transformed versions shown in visualizer)
-        self._display_clouds: List[o3d.geometry.PointCloud] = []
-        # Transformation matrices: T[i] transforms cloud i to reference frame (identity for i=0)
-        self._cloud_transforms: List[np.ndarray] = []
-        self._spawn_counter: int = 0
         
-        # Color cycle for snapshot point clouds (skip blue - invisible on dark background)
-        self._spawn_colors: List[tuple] = [
-            (0.0, 1.0, 1.0),    # Cyan
-            (1.0, 0.0, 1.0),    # Magenta
-            (1.0, 1.0, 0.0),    # Yellow
-            (1.0, 0.0, 0.0),    # Red
-            (0.0, 1.0, 0.0),    # Green
-        ]
-        self._color_names: List[str] = ['Cyan', 'Magenta', 'Yellow', 'Red', 'Green']
+        # Point cloud accumulator for managing snapshots
+        self._accumulator: PointCloudAccumulator = PointCloudAccumulator()
         
-        # TEASER++ registration voxel size for FPFH features
-        self._teaser_voxel_size: float = 0.01
-        
-        # Downsampled display toggle
-        self._show_downsampled: bool = False
-        self._downsample_n_samples: int = 2000
-        self._current_display_geoms: List[o3d.geometry.PointCloud] = []  # What's currently in visualizer
+        # What's currently displayed in the accumulator visualizer
+        self._current_display_geoms: List[o3d.geometry.PointCloud] = []
         
         # Model carousel state
         self._models: List[tuple] = []  # List of (name, mesh) tuples
@@ -92,132 +72,12 @@ class DualViewer:
     
     def _get_current_preview_color(self) -> tuple:
         """Get the color that will be used for the next spawn (and shown in live preview)."""
-        return self._spawn_colors[self._spawn_counter % len(self._spawn_colors)]
+        return self._accumulator.get_current_preview_color()
     
     def _get_current_color_name(self) -> str:
         """Get the name of the current preview color."""
-        return self._color_names[self._spawn_counter % len(self._color_names)]
+        return self._accumulator.get_current_color_name()
     
-    def _transform_to_camera_frame(
-        self,
-        points: np.ndarray,
-        normals: np.ndarray,
-        camera: PinholeCamera
-    ) -> tuple:
-        """
-        Transform points and normals from world frame to camera local frame.
-        
-        In the camera local frame:
-        - Camera is at the origin
-        - Camera looks along +Z axis (raycasting convention)
-        - Camera up is +Y axis
-        - Camera right is +X axis
-        
-        Args:
-            points: Nx3 array of point coordinates in world frame
-            normals: Nx3 array of normal vectors in world frame
-            camera: PinholeCamera whose frame to transform into
-            
-        Returns:
-            Tuple of (transformed_points, transformed_normals) in camera frame
-        """
-        # Get world-to-camera transform (4x4 matrix)
-        extrinsic = camera.extrinsic_for_raycasting
-        R = extrinsic[:3, :3]
-        t = extrinsic[:3, 3]
-        
-        # Transform points: p_cam = R @ p_world + t
-        transformed_points = (R @ points.T).T + t
-        
-        # Normals are direction vectors: only rotate, don't translate
-        transformed_normals = (R @ normals.T).T
-        
-        return transformed_points, transformed_normals
-    
-    def _apply_transform_to_cloud(
-        self,
-        original_cloud: o3d.geometry.PointCloud,
-        transform: np.ndarray
-    ) -> o3d.geometry.PointCloud:
-        """
-        Apply a 4x4 transformation matrix to create a transformed copy of a point cloud.
-        
-        Args:
-            original_cloud: Source point cloud (not modified)
-            transform: 4x4 transformation matrix
-            
-        Returns:
-            New point cloud with transformed points and normals
-        """
-        result = o3d.geometry.PointCloud(original_cloud)
-        result.transform(transform)
-        return result
-    
-    def _update_display_cloud(self, index: int):
-        """
-        Update a display cloud from its original + transformation matrix.
-        
-        Args:
-            index: Index of the cloud to update
-        """
-        if index >= len(self._original_clouds):
-            return
-        
-        original = self._original_clouds[index]
-        transform = self._cloud_transforms[index]
-        display = self._display_clouds[index]
-        
-        # Get transformed points and normals
-        points = np.asarray(original.points)
-        normals = np.asarray(original.normals)
-        colors = np.asarray(original.colors)
-        
-        # Apply transformation
-        R = transform[:3, :3]
-        t = transform[:3, 3]
-        transformed_points = (R @ points.T).T + t
-        transformed_normals = (R @ normals.T).T
-        
-        # Update display cloud
-        display.points = o3d.utility.Vector3dVector(transformed_points)
-        display.normals = o3d.utility.Vector3dVector(transformed_normals)
-        display.colors = o3d.utility.Vector3dVector(colors)
-        
-        # Update visualizer
-        if self._accumulator_view is not None:
-            # If in downsampled mode, refresh the entire display (merged clouds may have changed)
-            if self._show_downsampled:
-                # Remove all current geometries
-                for geom in self._current_display_geoms:
-                    self._accumulator_view.remove_geometry(geom, reset_bounding_box=False)
-                self._current_display_geoms.clear()
-                
-                # Rebuild downsampled display
-                n_clouds = len(self._display_clouds)
-                if n_clouds == 1:
-                    geom = downsample_point_cloud(self._display_clouds[0], self._downsample_n_samples, DownsampleMethod.FPS)
-                    self._accumulator_view.add_geometry(geom, reset_bounding_box=False)
-                    self._current_display_geoms.append(geom)
-                else:
-                    # Merge previous clouds (0 to n-2)
-                    merged_previous = self._merge_clouds(0, n_clouds - 1)
-                    if len(merged_previous.points) > 0:
-                        merged_decimated = downsample_point_cloud(merged_previous, self._downsample_n_samples, DownsampleMethod.FPS)
-                        merged_decimated.paint_uniform_color((1.0, 1.0, 1.0))  # White
-                        self._accumulator_view.add_geometry(merged_decimated, reset_bounding_box=False)
-                        self._current_display_geoms.append(merged_decimated)
-                    
-                    # Add latest cloud (n-1) in its original color
-                    latest_cloud = self._display_clouds[n_clouds - 1]
-                    self._accumulator_view.add_geometry(latest_cloud, reset_bounding_box=False)
-                    self._current_display_geoms.append(latest_cloud)
-            else:
-                # Full mode: update individual cloud
-                if index < len(self._current_display_geoms):
-                    old_geom = self._current_display_geoms[index]
-                    self._accumulator_view.remove_geometry(old_geom, reset_bounding_box=False)
-                    self._accumulator_view.add_geometry(display, reset_bounding_box=False)
-                    self._current_display_geoms[index] = display
     
     def set_main_view(
         self,
@@ -341,8 +201,8 @@ class DualViewer:
         
         # Transform points to camera local frame
         # In camera frame: camera at origin, looking along +Z, up is +Y
-        local_points, local_normals = self._transform_to_camera_frame(
-            hit_points, hit_normals, highres_camera
+        local_points, local_normals = PointCloudAccumulator.transform_to_camera_frame(
+            hit_points, hit_normals, highres_camera.extrinsic_for_raycasting
         )
         
         print(f"[Spawn] Points stored in camera local frame (camera at origin, +Z forward)")
@@ -357,13 +217,13 @@ class DualViewer:
         color_name = self._get_current_color_name()
         original_cloud.paint_uniform_color(color)
         
-        self._spawn_counter += 1
+        self._accumulator.increment_spawn_counter()
         
         # Add to accumulator view (shows all snapshots overlapping)
         self._add_to_accumulator(original_cloud)
         
         original_count = len(self._point_cloud.points) if self._point_cloud is not None else 0
-        print(f"[Snapshot] #{self._spawn_counter} ({color_name}): {len(original_cloud.points)} points (original: {original_count}, ratio: {len(original_cloud.points)/max(1, original_count):.1f}x)")
+        print(f"[Snapshot] #{self._accumulator.spawn_counter} ({color_name}): {len(original_cloud.points)} points (original: {original_count}, ratio: {len(original_cloud.points)/max(1, original_count):.1f}x)")
         
         # Update live point cloud to show the NEW next color
         if self._point_cloud is not None:
@@ -714,63 +574,30 @@ class DualViewer:
         """
         Add a point cloud to the accumulator view.
         
-        Stores:
-        - Original cloud (immutable, in camera local frame)
-        - Display cloud (transformed copy shown in visualizer)
-        - Transformation matrix (initialized to identity)
+        Stores the original cloud (immutable, in camera local frame) and
+        transformation matrix (initialized to identity).
         """
         if self._accumulator_view is None:
             return
         
-        # Store the original cloud (immutable)
-        original = o3d.geometry.PointCloud(point_cloud)
-        self._original_clouds.append(original)
-        
-        # Create display cloud (initially same as original, will be transformed)
-        display = o3d.geometry.PointCloud(point_cloud)
-        self._display_clouds.append(display)
-        
-        # Initialize transformation matrix to identity
-        transform = np.eye(4)
-        self._cloud_transforms.append(transform)
+        # Add to the accumulator
+        index = self._accumulator.add_cloud(point_cloud)
         
         # Add to visualizer
-        if self._show_downsampled:
-            # In downsampled mode, refresh entire display (merged previous + latest)
-            # Remove all current geometries
-            for geom in self._current_display_geoms:
-                self._accumulator_view.remove_geometry(geom, reset_bounding_box=False)
-            self._current_display_geoms.clear()
-            
-            # Rebuild downsampled display
-            n_clouds = len(self._display_clouds)
-            if n_clouds == 1:
-                geom = downsample_point_cloud(self._display_clouds[0], self._downsample_n_samples, DownsampleMethod.FPS)
-                self._accumulator_view.add_geometry(geom, reset_bounding_box=False)
-                self._current_display_geoms.append(geom)
-            else:
-                # Merge previous clouds (0 to n-2)
-                merged_previous = self._merge_clouds(0, n_clouds - 1)
-                if len(merged_previous.points) > 0:
-                    merged_decimated = downsample_point_cloud(merged_previous, self._downsample_n_samples, DownsampleMethod.FPS)
-                    merged_decimated.paint_uniform_color((1.0, 1.0, 1.0))  # White
-                    self._accumulator_view.add_geometry(merged_decimated, reset_bounding_box=False)
-                    self._current_display_geoms.append(merged_decimated)
-                
-                # Add latest cloud (n-1) in its original color
-                latest_cloud = self._display_clouds[n_clouds - 1]
-                self._accumulator_view.add_geometry(latest_cloud, reset_bounding_box=False)
-                self._current_display_geoms.append(latest_cloud)
+        if self._accumulator.show_downsampled:
+            # In downsampled mode, refresh entire display
+            self._refresh_accumulator_display()
         else:
-            # Full mode: add individual cloud
+            # Full mode: add individual cloud (computed on demand)
+            display = self._accumulator.get_display_cloud(index)
             self._accumulator_view.add_geometry(display, reset_bounding_box=False)
             self._current_display_geoms.append(display)
         
         # On first addition, auto-zoom to fit the cloud
-        if len(self._original_clouds) == 1:
+        if self._accumulator.num_clouds == 1:
             self._zoom_to_fit_accumulator()
         
-        print(f"[Accumulator] Added snapshot #{len(self._original_clouds)} ({len(original.points)} points)")
+        print(f"[Accumulator] Added snapshot #{self._accumulator.num_clouds} ({len(point_cloud.points)} points)")
     
     def _zoom_to_fit_accumulator(self):
         """
@@ -789,22 +616,16 @@ class DualViewer:
             print("[Zoom] Accumulator view not available")
             return
         
-        if len(self._display_clouds) == 0:
+        if self._accumulator.num_clouds == 0:
             print("[Zoom] No snapshots to frame")
             return
         
         # Collect all points from all display clouds
-        all_points = []
-        for cloud in self._display_clouds:
-            points = np.asarray(cloud.points)
-            if len(points) > 0:
-                all_points.append(points)
+        all_points = self._accumulator.get_all_points()
         
-        if not all_points:
+        if len(all_points) == 0:
             print("[Zoom] No points in clouds")
             return
-        
-        all_points = np.vstack(all_points)
         
         # Get current camera parameters from the accumulator view
         ctr = self._accumulator_view.get_view_control()
@@ -997,7 +818,7 @@ class DualViewer:
         print(f"[Zoom DEBUG] Final distance to centroid: {final_distance:.6f}")
         print(f"[Zoom DEBUG] Look direction after: {-R_after[2, :]}")
         
-        print(f"[Zoom] Fitted {len(self._display_clouds)} snapshots (center={center}, distance={distance:.3f})")
+        print(f"[Zoom] Fitted {self._accumulator.num_clouds} snapshots (center={center}, distance={distance:.3f})")
     
     def _remove_last_snapshot(self):
         """
@@ -1009,55 +830,16 @@ class DualViewer:
         - Transformation matrices list
         - Accumulator visualizer
         """
-        if len(self._original_clouds) == 0:
+        if self._accumulator.num_clouds == 0:
             print("[Delete] No snapshots to remove")
             return
         
-        # Remove from all lists first
-        removed_original = self._original_clouds.pop()
-        self._display_clouds.pop()
-        self._cloud_transforms.pop()
+        # Remove from accumulator
+        removed_original = self._accumulator.remove_last()
         
         # Refresh visualizer display
         if self._accumulator_view is not None:
-            # Remove all current geometries
-            for geom in self._current_display_geoms:
-                self._accumulator_view.remove_geometry(geom, reset_bounding_box=False)
-            self._current_display_geoms.clear()
-            
-            # Rebuild display based on current mode
-            if self._show_downsampled:
-                # Downsampled mode: merge previous clouds, decimate in white, keep latest in original color
-                n_clouds = len(self._display_clouds)
-                if n_clouds == 0:
-                    # No clouds left
-                    pass
-                elif n_clouds == 1:
-                    # Only one cloud: just decimate it
-                    geom = downsample_point_cloud(self._display_clouds[0], self._downsample_n_samples, DownsampleMethod.FPS)
-                    self._accumulator_view.add_geometry(geom, reset_bounding_box=False)
-                    self._current_display_geoms.append(geom)
-                else:
-                    # Merge previous clouds (0 to n-2)
-                    merged_previous = self._merge_clouds(0, n_clouds - 1)
-                    if len(merged_previous.points) > 0:
-                        merged_decimated = downsample_point_cloud(merged_previous, self._downsample_n_samples, DownsampleMethod.FPS)
-                        merged_decimated.paint_uniform_color((1.0, 1.0, 1.0))  # White
-                        self._accumulator_view.add_geometry(merged_decimated, reset_bounding_box=False)
-                        self._current_display_geoms.append(merged_decimated)
-                    
-                    # Add latest cloud (n-1) in its original color
-                    latest_cloud = self._display_clouds[n_clouds - 1]
-                    self._accumulator_view.add_geometry(latest_cloud, reset_bounding_box=False)
-                    self._current_display_geoms.append(latest_cloud)
-            else:
-                # Full mode: add all clouds individually
-                for display in self._display_clouds:
-                    self._accumulator_view.add_geometry(display, reset_bounding_box=False)
-                    self._current_display_geoms.append(display)
-        
-        # Decrement spawn counter to keep color cycle in sync
-        self._spawn_counter = max(0, self._spawn_counter - 1)
+            self._refresh_accumulator_display()
         
         # Update live preview color
         if self._point_cloud is not None:
@@ -1067,7 +849,7 @@ class DualViewer:
             if self._camera_view is not None:
                 self._camera_view.update_geometry(self._point_cloud)
         
-        print(f"[Delete] Removed snapshot #{len(self._original_clouds) + 1} ({len(removed_original.points)} points), {len(self._original_clouds)} remaining")
+        print(f"[Delete] Removed snapshot #{self._accumulator.num_clouds + 1} ({len(removed_original.points)} points), {self._accumulator.num_clouds} remaining")
     
     def _toggle_downsampled_display(self):
         """
@@ -1082,8 +864,31 @@ class DualViewer:
             print("[Display] Accumulator view not available")
             return
         
-        if len(self._display_clouds) == 0:
+        if self._accumulator.num_clouds == 0:
             print("[Display] No snapshots to toggle")
+            return
+        
+        # Toggle the flag in accumulator
+        self._accumulator.toggle_downsampled_mode()
+        
+        # Refresh the display
+        self._refresh_accumulator_display()
+        
+        if self._accumulator.show_downsampled:
+            total_pts = sum(len(g.points) for g in self._current_display_geoms)
+            print(f"[Display] DOWNSAMPLED mode ({total_pts:,} total points)")
+        else:
+            total_pts = sum(len(c.points) for c in self._current_display_geoms)
+            print(f"[Display] FULL mode ({total_pts:,} total points)")
+    
+    def _refresh_accumulator_display(self):
+        """
+        Refresh the accumulator visualizer display based on current mode.
+        
+        Removes all current geometries and rebuilds the display based on
+        whether downsampled mode is enabled.
+        """
+        if self._accumulator_view is None:
             return
         
         # Remove all current geometries
@@ -1091,96 +896,20 @@ class DualViewer:
             self._accumulator_view.remove_geometry(geom, reset_bounding_box=False)
         self._current_display_geoms.clear()
         
-        # Toggle the flag
-        self._show_downsampled = not self._show_downsampled
+        if self._accumulator.num_clouds == 0:
+            return
         
-        if self._show_downsampled:
-            # Downsampled mode: merge previous clouds, decimate in white, keep latest in original color
-            n_clouds = len(self._display_clouds)
-            merged_cloud = self._merge_clouds(0, n_clouds - 1)
-            latest_cloud = self._display_clouds[n_clouds - 1]
-
-            if (len(merged_cloud.points) > 0):
-                merged_cloud = downsample_point_cloud(merged_cloud, self._downsample_n_samples, DownsampleMethod.FPS)
-                merged_cloud.paint_uniform_color((1.0, 1.0, 1.0))  # White
-                self._accumulator_view.add_geometry(merged_cloud, reset_bounding_box=False)
-                self._current_display_geoms.append(merged_cloud)
-
-            if (len(latest_cloud.points) > 0):
-                latest_cloud = downsample_point_cloud(latest_cloud, self._downsample_n_samples, DownsampleMethod.FPS)
-                self._accumulator_view.add_geometry(latest_cloud, reset_bounding_box=False)
-                self._current_display_geoms.append(latest_cloud)
-                        
-            total_pts = sum(len(g.points) for g in self._current_display_geoms)
-            print(f"[Display] DOWNSAMPLED mode ({total_pts:,} total points)")
+        if self._accumulator.show_downsampled:
+            # Downsampled mode: get pre-built downsampled clouds from accumulator
+            geoms = self._accumulator.get_downsampled_display()
+            for geom in geoms:
+                self._accumulator_view.add_geometry(geom, reset_bounding_box=False)
+                self._current_display_geoms.append(geom)
         else:
-            # Full mode: display all clouds normally
-            for display in self._display_clouds:
+            # Full mode: add all display clouds (computed on demand)
+            for display in self._accumulator.get_full_display():
                 self._accumulator_view.add_geometry(display, reset_bounding_box=False)
                 self._current_display_geoms.append(display)
-            
-            total_pts = sum(len(c.points) for c in self._display_clouds)
-            print(f"[Display] FULL mode ({total_pts:,} total points)")
-    
-    def _get_transformed_cloud(self, index: int) -> o3d.geometry.PointCloud:
-        """
-        Get a point cloud with current transformation applied (for registration).
-        
-        Args:
-            index: Index of the cloud
-            
-        Returns:
-            New point cloud with transformation applied
-        """
-        original = self._original_clouds[index]
-        transform = self._cloud_transforms[index]
-        
-        result = o3d.geometry.PointCloud(original)
-        result.transform(transform)
-        return result
-    
-    def _merge_clouds(self, start_idx: int, end_idx: int) -> o3d.geometry.PointCloud:
-        """
-        Merge multiple point clouds by combining their transformed points.
-        
-        Args:
-            start_idx: Starting index (inclusive)
-            end_idx: Ending index (exclusive)
-            
-        Returns:
-            Merged point cloud containing all points from the specified range
-        """
-        if start_idx >= end_idx or start_idx < 0 or end_idx > len(self._original_clouds):
-            return o3d.geometry.PointCloud()
-        
-        merged = o3d.geometry.PointCloud()
-        all_points = []
-        all_normals = []
-        all_colors = []
-        
-        for i in range(start_idx, end_idx):
-            transformed = self._get_transformed_cloud(i)
-            points = np.asarray(transformed.points)
-            normals = np.asarray(transformed.normals)
-            colors = np.asarray(transformed.colors)
-            
-            if len(points) > 0:
-                all_points.append(points)
-                if len(normals) > 0:
-                    all_normals.append(normals)
-                if len(colors) > 0:
-                    all_colors.append(colors)
-        
-        if len(all_points) == 0:
-            return merged
-        
-        merged.points = o3d.utility.Vector3dVector(np.vstack(all_points))
-        if len(all_normals) > 0 and len(all_normals) == len(all_points):
-            merged.normals = o3d.utility.Vector3dVector(np.vstack(all_normals))
-        if len(all_colors) > 0 and len(all_colors) == len(all_points):
-            merged.colors = o3d.utility.Vector3dVector(np.vstack(all_colors))
-        
-        return merged
     
     def _perform_teaser_registration(self):
         """
@@ -1194,72 +923,22 @@ class DualViewer:
         
         Uses the registration module for the actual TEASER++ computation.
         """
-        if len(self._original_clouds) < 2:
-            print(f"[TEASER++] Need at least 2 snapshots for registration (have {len(self._original_clouds)})")
+        if self._accumulator.num_clouds < 2:
+            print(f"[TEASER++] Need at least 2 snapshots for registration (have {self._accumulator.num_clouds})")
             return
         
-        print("=" * 60)
-        print("  TEASER++ REGISTRATION")
-        print("=" * 60)
-        print(f"[TEASER++] Registering {len(self._original_clouds)} point cloud snapshots...")
-        
-        voxel_size = self._teaser_voxel_size
-        n_samples = 2000
-        downsample_method = DownsampleMethod.FPS
-        total_time_ms = 0
-        
-        # Register each cloud (starting from index 1) against all previous clouds merged
-        for i in range(1, len(self._original_clouds)):
-            original_color = np.asarray(self._original_clouds[i].colors)[0] if len(self._original_clouds[i].colors) > 0 else None
+        try:
+            # Perform registration using the accumulator
+            total_time_ms = self._accumulator.perform_registration(verbose=True)
             
-            # Merge all previous clouds (0 to i-1) as reference
-            ref_cloud = self._merge_clouds(0, i)
+            # Refresh the visualizer with updated transforms (display clouds computed on demand)
+            if self._accumulator_view is not None:
+                self._refresh_accumulator_display()
             
-            if len(ref_cloud.points) == 0:
-                print(f"[TEASER++] Warning: No points in merged reference cloud, skipping cloud #{i+1}")
-                continue
+            print(f"           Check 'Accumulated Snapshots' window.")
             
-            # Get source cloud with current transformation applied
-            src_cloud = self._get_transformed_cloud(i)
-            
-            print(f"\n[TEASER++] Registering cloud #{i+1} against merged clouds 1-{i} ({len(ref_cloud.points)} reference points)...")
-            
-            try:
-                # Use the registration module
-                result = register_point_clouds(
-                    ref_cloud=ref_cloud,
-                    src_cloud=src_cloud,
-                    voxel_size=voxel_size,
-                    n_samples=n_samples,
-                    downsample_method=downsample_method,
-                    verbose=True
-                )
-                
-                total_time_ms += result.solve_time_ms
-                
-                # Update the transformation matrix: T_new = dT @ T_old
-                self._cloud_transforms[i] = result.transform @ self._cloud_transforms[i]
-                
-                # Update the display cloud from original + new transform
-                self._update_display_cloud(i)
-                
-                # Restore original color
-                if original_color is not None:
-                    self._display_clouds[i].paint_uniform_color(original_color)
-                    if self._accumulator_view is not None:
-                        self._accumulator_view.update_geometry(self._display_clouds[i])
-                
-                print(f"[TEASER++] Cloud #{i+1} registered successfully")
-                
-            except ValueError as e:
-                print(f"[TEASER++] Warning: {e}, skipping cloud #{i+1}")
-                continue
-        
-        print("=" * 60)
-        print(f"[TEASER++] Registration complete!")
-        print(f"           Total TEASER++ solve time: {total_time_ms:.2f} ms")
-        print(f"           Check 'Accumulated Snapshots' window.")
-        print("=" * 60)
+        except ValueError as e:
+            print(f"[TEASER++] {e}")
     
     def _register_global_callbacks(self, vis: o3d.visualization.VisualizerWithKeyCallback):
         """
@@ -1396,9 +1075,7 @@ class DualViewer:
             self._main_view.destroy_window()
         if self._accumulator_view is not None:
             self._accumulator_view.destroy_window()
-            self._original_clouds.clear()
-            self._display_clouds.clear()
-            self._cloud_transforms.clear()
+            self._accumulator.clear()
     
     def _print_controls(self):
         """Print keyboard controls to console."""
