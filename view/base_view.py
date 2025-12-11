@@ -376,9 +376,12 @@ class BaseView:
     
     def update(self) -> bool:
         """
-        Poll events and update renderer.
+        Poll events and update renderer in a single call.
         
-        Convenience method combining poll_events() and update_renderer().
+        This convenience method combines poll_events() and update_renderer().
+        It is provided as a public API for simple single-window applications
+        or external callers. The main application uses separate poll_events()
+        and update_renderer() calls for finer control over multi-window sync.
         
         Returns:
             True if window is still open, False if closed

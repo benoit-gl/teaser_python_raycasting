@@ -95,7 +95,7 @@ class CameraSyncHandler:
         # Remove old geometries (only if visible)
         if camera_visible:
             for geom in camera_geoms:
-                scene_view.visualizer.remove_geometry(geom, reset_bounding_box=False)
+                scene_view.remove_geometry_direct(geom, reset_bounding_box=False)
         
         # Update stored geometries using named access
         camera_geoms.frustum = new_geoms.frustum
@@ -105,8 +105,8 @@ class CameraSyncHandler:
         # Add new geometries (only if visible)
         if camera_visible:
             for geom in camera_geoms:
-                scene_view.visualizer.add_geometry(geom, reset_bounding_box=False)
+                scene_view.add_geometry_direct(geom, reset_bounding_box=False)
         
         # Update toggle reference
-        ctrl.toggle_geometries['C'] = camera_geoms.as_list()
+        ctrl.toggle_geometries['C'] = list(camera_geoms)
 

@@ -9,7 +9,7 @@ import open3d as o3d
 from controller.commands.base import Command
 from camera import PinholeCamera
 from config import SPAWN_RESOLUTION_MULTIPLIER
-from model import AccumulatorState
+from utils import transform_to_camera_frame
 
 
 class SpawnCommand(Command):
@@ -74,7 +74,7 @@ class SpawnCommand(Command):
             return
         
         # Transform to camera local frame
-        local_points, local_normals = AccumulatorState.transform_to_camera_frame(
+        local_points, local_normals = transform_to_camera_frame(
             hit_points, hit_normals, highres_camera.extrinsic_for_raycasting
         )
         
@@ -83,16 +83,17 @@ class SpawnCommand(Command):
         cloud.points = o3d.utility.Vector3dVector(local_points)
         cloud.normals = o3d.utility.Vector3dVector(local_normals)
         
-        # Apply color
+        # Apply color (get color BEFORE incrementing counter)
         accumulator = ctrl.accumulator_state
         color = accumulator.preview_color
         color_name = accumulator.preview_color_name
         cloud.paint_uniform_color(color)
         
-        accumulator.increment_spawn_counter()
-        
         # Add to accumulator (this triggers 'cloud_added' event)
         index = accumulator.add_cloud(cloud)
+        
+        # Only increment counter AFTER successful add
+        accumulator.increment_spawn_counter()
         
         print(f"[Snapshot] #{accumulator.spawn_counter} ({color_name}): {len(cloud.points)} points")
         

@@ -104,6 +104,8 @@ class InputHandler:
         """
         Get a command by action name.
         
+        This method is provided as a public API for external callers and testing.
+        
         Args:
             action: The action name (e.g., 'spawn', 'quit')
             
@@ -114,10 +116,13 @@ class InputHandler:
     
     def handle_key(self, key: int) -> bool:
         """
-        Handle a key press.
+        Handle a key press programmatically.
+        
+        This method is provided as a public API for external callers and testing.
+        Internal event handling uses get_callbacks() to register directly with Open3D.
         
         Args:
-            key: The key code
+            key: The key code (e.g., ord('G'), KEY_SPACE)
             
         Returns:
             True if the key was handled, False otherwise

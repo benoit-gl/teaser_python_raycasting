@@ -17,7 +17,8 @@ class CameraGeometries:
     Named container for camera visualization geometries.
     
     Provides type-safe access to camera visualization components instead of
-    relying on magic list indices.
+    relying on magic list indices. Supports iteration via list(geoms) or
+    direct iteration with `for geom in geoms`.
     
     Attributes:
         frustum: Wireframe showing the camera's field of view
@@ -28,13 +29,13 @@ class CameraGeometries:
     sphere: o3d.geometry.TriangleMesh
     direction_line: o3d.geometry.LineSet
     
-    def as_list(self) -> List[o3d.geometry.Geometry3D]:
-        """Return geometries as a list for iteration."""
-        return [self.frustum, self.sphere, self.direction_line]
-    
     def __iter__(self):
-        """Allow iteration over geometries."""
-        return iter(self.as_list())
+        """Allow iteration over geometries (frustum, sphere, direction_line)."""
+        return iter([self.frustum, self.sphere, self.direction_line])
+    
+    def __len__(self) -> int:
+        """Return the number of geometries (always 3)."""
+        return 3
 
 
 def create_camera_frustum(

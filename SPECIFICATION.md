@@ -459,13 +459,13 @@ Generating point cloud...
 
 ### Overview
 
-The application supports TEASER++ point cloud registration on accumulated snapshots. Press `R` in the Main View to register all accumulated point cloud snapshots.
+The application supports TEASER++ point cloud registration on accumulated snapshots. Press `G` in any view to register all accumulated point cloud snapshots.
 
 ### Registration Workflow
 
 1. **Capture snapshots**: Move the camera view and press `SPACE` to capture high-resolution point cloud snapshots from different viewpoints
 2. **Accumulate snapshots**: Each snapshot is added to the "Accumulated Snapshots" window with a unique color
-3. **Register**: Press `R` to perform TEASER++ registration, aligning all snapshots to the first one
+3. **Register**: Press `G` to perform TEASER++ registration, aligning all snapshots to the first one
 
 ### Registration Algorithm
 

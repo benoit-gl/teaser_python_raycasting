@@ -241,7 +241,7 @@ class AppController:
         # Set up toggle groups (controller owns toggle management)
         # 'M' = mesh, 'C' = camera geometries, 'V' = point cloud
         self._toggle_geometries['M'] = [mesh]
-        self._toggle_geometries['C'] = camera_geometries.as_list()
+        self._toggle_geometries['C'] = list(camera_geometries)
         self._toggle_geometries['V'] = [self._point_cloud]
         
         # Set initial camera position
@@ -294,7 +294,7 @@ class AppController:
         elif event_type == 'cloud_removed':
             self._handle_cloud_removed()
         elif event_type == 'display_mode_changed':
-            self._handle_display_mode_changed(data['show_downsampled'])
+            self._handle_display_mode_changed(data['is_downsampled_mode'])
         elif event_type == 'registration_complete':
             self._refresh_accumulator_display()
         elif event_type == 'cleared':
@@ -312,14 +312,14 @@ class AppController:
         
         # Update main view
         if mesh_visible:
-            self._scene_view.visualizer.remove_geometry(old_mesh, reset_bounding_box=False)
-            self._scene_view.visualizer.add_geometry(new_mesh, reset_bounding_box=False)
+            self._scene_view.remove_geometry_direct(old_mesh, reset_bounding_box=False)
+            self._scene_view.add_geometry_direct(new_mesh, reset_bounding_box=False)
         self._scene_view.set_geometry_reference('mesh', new_mesh)
         self._toggle_geometries['M'] = [new_mesh]
         
         # Update camera view
-        self._camera_view.visualizer.remove_geometry(old_mesh, reset_bounding_box=False)
-        self._camera_view.visualizer.add_geometry(new_mesh, reset_bounding_box=False)
+        self._camera_view.remove_geometry_direct(old_mesh, reset_bounding_box=False)
+        self._camera_view.add_geometry_direct(new_mesh, reset_bounding_box=False)
         
         # Create new raycaster
         self._raycaster = MeshRaycaster(new_mesh)
@@ -336,15 +336,15 @@ class AppController:
         
         for geom in self._toggle_geometries[key]:
             if visible:
-                self._scene_view.visualizer.add_geometry(geom, reset_bounding_box=False)
+                self._scene_view.add_geometry_direct(geom, reset_bounding_box=False)
             else:
-                self._scene_view.visualizer.remove_geometry(geom, reset_bounding_box=False)
+                self._scene_view.remove_geometry_direct(geom, reset_bounding_box=False)
         
-        self._scene_view.visualizer.update_renderer()
+        self._scene_view.update_renderer()
     
     def _handle_cloud_added(self, index: int, cloud: o3d.geometry.PointCloud):
         """Handle new cloud added to accumulator."""
-        if self._accumulator_state.show_downsampled:
+        if self._accumulator_state.is_downsampled_mode:
             self._refresh_accumulator_display()
         else:
             display = self._accumulator_state.get_transformed_cloud(index)
@@ -361,17 +361,17 @@ class AppController:
         """Handle cloud removed from accumulator."""
         self._refresh_accumulator_display()
     
-    def _handle_display_mode_changed(self, show_downsampled: bool):
+    def _handle_display_mode_changed(self, is_downsampled_mode: bool):
         """Handle display mode toggle."""
         self._refresh_accumulator_display()
         
         total_pts = sum(len(c.points) for c in self._current_display_clouds)
-        mode = "DOWNSAMPLED" if show_downsampled else "FULL"
+        mode = "DOWNSAMPLED" if is_downsampled_mode else "FULL"
         print(f"[Display] {mode} mode ({total_pts:,} total points)")
     
     def _refresh_accumulator_display(self):
         """Refresh the accumulator view with current clouds."""
-        if self._accumulator_state.show_downsampled:
+        if self._accumulator_state.is_downsampled_mode:
             clouds = get_downsampled_display(self._accumulator_state)
         else:
             clouds = get_full_display(self._accumulator_state)

@@ -32,7 +32,7 @@ class AccumulatorState(Observable):
         'cloud_added': When a new cloud is added (index, cloud)
         'cloud_removed': When the last cloud is removed (index, cloud)
         'registration_complete': When registration finishes (total_time_ms)
-        'display_mode_changed': When downsampled mode is toggled (show_downsampled)
+        'display_mode_changed': When downsampled mode is toggled (is_downsampled_mode)
         'cleared': When all clouds are cleared
     """
     
@@ -70,7 +70,7 @@ class AccumulatorState(Observable):
         self._teaser_voxel_size: float = teaser_voxel_size
         
         # Display mode state (used by view layer to decide how to render)
-        self._show_downsampled: bool = False
+        self._is_downsampled_mode: bool = False
         self._downsample_n_samples: int = downsample_n_samples
     
     # =========================================================================
@@ -102,14 +102,14 @@ class AccumulatorState(Observable):
     # =========================================================================
     
     @property
-    def show_downsampled(self) -> bool:
-        """Get whether downsampled display mode is enabled."""
-        return self._show_downsampled
+    def is_downsampled_mode(self) -> bool:
+        """Check whether downsampled display mode is enabled."""
+        return self._is_downsampled_mode
     
-    @show_downsampled.setter
-    def show_downsampled(self, value: bool):
+    @is_downsampled_mode.setter
+    def is_downsampled_mode(self, value: bool):
         """Set the downsampled display mode."""
-        self._show_downsampled = value
+        self._is_downsampled_mode = value
     
     @property
     def downsample_n_samples(self) -> int:
@@ -156,44 +156,6 @@ class AccumulatorState(Observable):
     def decrement_spawn_counter(self):
         """Decrement the spawn counter (used when removing snapshots)."""
         self._spawn_counter = max(0, self._spawn_counter - 1)
-    
-    # =========================================================================
-    # Static Utilities
-    # =========================================================================
-    
-    @staticmethod
-    def transform_to_camera_frame(
-        points: np.ndarray,
-        normals: np.ndarray,
-        extrinsic: np.ndarray
-    ) -> Tuple[np.ndarray, np.ndarray]:
-        """
-        Transform points and normals from world frame to camera local frame.
-        
-        In the camera local frame:
-        - Camera is at the origin
-        - Camera looks along +Z axis (raycasting convention)
-        - Camera up is +Y axis
-        - Camera right is +X axis
-        
-        Args:
-            points: Nx3 array of point coordinates in world frame
-            normals: Nx3 array of normal vectors in world frame
-            extrinsic: 4x4 world-to-camera transformation matrix
-            
-        Returns:
-            Tuple of (transformed_points, transformed_normals) in camera frame
-        """
-        R = extrinsic[:3, :3]
-        t = extrinsic[:3, 3]
-        
-        # Transform points: p_cam = R @ p_world + t
-        transformed_points = (R @ points.T).T + t
-        
-        # Normals are direction vectors: only rotate, don't translate
-        transformed_normals = (R @ normals.T).T
-        
-        return transformed_points, transformed_normals
     
     # =========================================================================
     # Cloud Management
@@ -353,14 +315,14 @@ class AccumulatorState(Observable):
         Toggle between full and downsampled display mode.
         
         Returns:
-            The new state of show_downsampled
+            The new state of is_downsampled_mode
             
         Notifies:
-            'display_mode_changed' with show_downsampled
+            'display_mode_changed' with is_downsampled_mode
         """
-        self._show_downsampled = not self._show_downsampled
-        self.notify('display_mode_changed', show_downsampled=self._show_downsampled)
-        return self._show_downsampled
+        self._is_downsampled_mode = not self._is_downsampled_mode
+        self.notify('display_mode_changed', is_downsampled_mode=self._is_downsampled_mode)
+        return self._is_downsampled_mode
     
     # =========================================================================
     # Registration
@@ -469,6 +431,6 @@ class AccumulatorState(Observable):
         self._original_clouds.clear()
         self._cloud_transforms.clear()
         self._spawn_counter = 0
-        self._show_downsampled = False
+        self._is_downsampled_mode = False
         self.notify('cleared')
 
