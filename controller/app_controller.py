@@ -409,7 +409,6 @@ class AppController:
         # Group controls for better display
         toggle_keys = ['M', 'C', 'V']
         action_keys = ['SPACE', 'DEL', 'X', 'G', 'Z']
-        nav_keys = ['F']
         system_keys = ['Q']
         
         # Print toggle controls
