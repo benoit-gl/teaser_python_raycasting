@@ -2,11 +2,11 @@
 
 ## Overview
 
-This example demonstrates point cloud generation via ray casting from a virtual pinhole camera positioned in front of a 3D mesh. It serves as a foundation for future TEASER++ point cloud registration demonstrations.
+This example demonstrates point cloud generation via ray casting from a virtual pinhole camera positioned in front of 3D meshes. It includes an interactive visualization system with three synchronized windows and supports TEASER++ point cloud registration.
 
 ## Purpose
 
-Generate synthetic point cloud data from a known mesh (Utah Teapot) by simulating depth sensor acquisition. The resulting point cloud can later be used for registration experiments.
+Generate synthetic point cloud data from known meshes (Utah Teapot, Stanford Bunny) by simulating depth sensor acquisition. The resulting point clouds can be captured from multiple viewpoints and registered using TEASER++.
 
 ---
 
@@ -19,7 +19,6 @@ teaser_python_raycasting/
 ├── main.py                      # Entry point - orchestration
 ├── config.py                    # Constants and settings
 ├── geometry_data.py             # Mesh loading utilities
-├── render_option.json           # Open3D render settings
 │
 ├── camera/
 │   ├── __init__.py
@@ -68,7 +67,7 @@ main.py
     ├── geometry_data (load_teapot, load_bunny)
     ├── camera.PinholeCamera
     ├── raycasting.MeshRaycaster
-    ├── visualization.create_camera_geometries
+    ├── visualization.create_single_camera_geometries
     └── controller.AppController
 
 camera/pinhole.py
@@ -123,10 +122,11 @@ visualization/camera_geometry.py
 |----------|-------|-------------|
 | `TARGET_NUM_POINTS` | `5000` | Target number of intersection points |
 | `DEFAULT_FOV_DEGREES` | `60` | Camera field of view |
-| `RAYCASTING_STRATEGY` | `"viewport"` | Strategy: "viewport" or "starburst" |
+| `RAYCASTING_STRATEGY` | `"starburst"` | Strategy: "viewport" or "starburst" |
 | `STARBURST_SEED` | `42` | RNG seed for starburst ray distribution |
 | `RAYCASTING_CAMERA_POSITION` | `[0.5, -0.5, 0.1]` | Camera position |
 | `RAYCASTING_CAMERA_TARGET` | `[0.0, 0.0, 0.0]` | Camera look-at target |
+| `RAYCASTING_CAMERA_UP` | `[0.0, 1.0, 0.0]` | Camera up vector |
 
 #### Visualization
 
@@ -137,6 +137,15 @@ visualization/camera_geometry.py
 | `CAMERA_VIEW_SCALE` | `8` | Scale factor for camera view window |
 | `POINT_SIZE` | `8.0` | Point size in main view |
 | `LINE_WIDTH` | `3.0` | Line width for frustums |
+| `CAMERA_VIEW_POINT_SIZE` | `5.0` | Point size in camera view |
+
+#### Registration (TEASER++)
+
+| Constant | Value | Description |
+|----------|-------|-------------|
+| `TEASER_VOXEL_SIZE` | `0.01` | Voxel size for FPFH feature computation |
+| `TEASER_DOWNSAMPLE_SAMPLES` | `2000` | Number of samples for downsampling |
+| `SPAWN_RESOLUTION_MULTIPLIER` | `4` | Resolution multiplier for snapshots |
 
 #### Debug
 
@@ -231,7 +240,7 @@ MeshRaycaster(mesh: o3d.geometry.TriangleMesh)
 Cast rays and return hit data using the specified strategy.
 
 - **Input:**
-  - `camera`: `PinholeCamera` reference (used for transform in starburst mode)
+  - `camera`: `PinholeCamera` reference (required parameter, but rays originate from mesh center in starburst mode)
   - `strategy`: `"viewport"` or `"starburst"` (None uses config default)
   - `starburst_seed`: Random seed for starburst (None uses `STARBURST_SEED` config)
   - `return_ray_info`: If True, also return ray origins/directions
@@ -275,22 +284,28 @@ Generate point cloud from camera raycasting.
 
 **Purpose:** Create 3D visualization geometries for cameras.
 
+#### Class: `CameraGeometries`
+
+Dataclass container for camera visualization components:
+- `frustum`: Wireframe LineSet showing field of view
+- `sphere`: TriangleMesh sphere at camera position
+- `direction_line`: LineSet showing look direction
+
 #### Functions
 
 ##### `create_camera_frustum(camera, scale=0.03, color=None) -> LineSet`
 
-Creates wireframe frustum visualization.
-
-- **Geometry:** 9 vertices, 16 line segments
-  - Apex at camera position
-  - Near plane (4 corners at `scale` distance)
-  - Far plane (4 corners at `scale * 3` distance)
+Creates wireframe frustum visualization with 9 vertices and 16 line segments.
 
 ##### `create_camera_marker(camera, scale=0.015, color=None) -> [TriangleMesh, LineSet]`
 
 Creates sphere marker at position with direction line.
 
-##### `create_camera_geometries(cameras, frustum_scale, marker_scale, color=None) -> List[Geometry3D]`
+##### `create_single_camera_geometries(camera, frustum_scale=0.02, marker_scale=0.015, color=None) -> CameraGeometries`
+
+Creates visualization geometries for a single camera, returning a `CameraGeometries` object.
+
+##### `create_camera_geometries(cameras, frustum_scale, marker_scale, color=None) -> List[CameraGeometries]`
 
 Batch creation for multiple cameras.
 
@@ -359,28 +374,13 @@ Similar to teapot, for Stanford bunny mesh.
 
 #### Execution Flow
 
-1. Load Utah Teapot mesh via `geometry_data.load_teapot()`
-2. Create `MeshRaycaster` and get mesh bounds
-3. Create `PinholeCamera` positioned on +X axis looking at mesh center
+1. Load meshes (Utah Teapot and Stanford Bunny) via `geometry_data.load_teapot()` and `load_bunny()`
+2. Create `MeshRaycaster` from the first model
+3. Create `PinholeCamera` at configured position looking at origin
 4. Generate point cloud via `raycaster.generate_point_cloud(camera)`
 5. Create camera visualization geometries
-6. Configure `MultiViewer` with three windows
-7. Run visualization
-
----
-
-### 8. render_option.json
-
-Open3D legacy visualizer configuration.
-
-**Key Settings:**
-
-| Setting | Value | Purpose |
-|---------|-------|---------|
-| `background_color` | `[0.08, 0.08, 0.12]` | Dark blue-gray background |
-| `point_size` | `8` | Large points for visibility |
-| `line_width` | `3` | Thick lines for camera frustums |
-| `light_on` | `true` | Enable scene lighting |
+6. Initialize `AppController` with models, camera, and point cloud
+7. Run the controller (creates three synchronized windows)
 
 ---
 
@@ -396,9 +396,10 @@ Open3D legacy visualizer configuration.
 | `F` | Forward to next model (carousel) |
 | `SPACE` | Take snapshot at 4x resolution |
 | `DEL` | Delete last snapshot |
-| `X` | Toggle full/downsampled display |
+| `X` | Cycle display mode (full/downsampled/hybrid/mesh) |
 | `G` | Global registration (TEASER++) |
 | `Z` | Zoom to fit (accumulator view) |
+| `A` | Cycle raycasting strategy (viewport/starburst) |
 | `Q` | Quit |
 
 ### Mouse Controls
@@ -417,52 +418,45 @@ Open3D legacy visualizer configuration.
 
 ```
 ============================================================
-  TEAPOT RAY CASTING - Point Cloud Generation
+  RAY CASTING - Point Cloud Generation
 ============================================================
 
-[1/4] Loading Utah Teapot mesh...
-  Mesh vertices: 3241
-  Mesh triangles: 6320
+[1/4] Loading meshes...
+  Loading Utah Teapot...
+    Vertices: 3241, Triangles: 6320
+  Loading Stanford Bunny...
+    Vertices: 35947, Triangles: 69451
+  Loaded 2 models (press 'F' to cycle)
+  Current model: Utah Teapot
 
 [2/4] Setting up camera...
+  Position: [0.5, -0.5, 0.1]
+  Target: [0.0, 0.0, 0.0]
   Resolution: 71x71
-  Distance from center: 0.654
 
 [3/4] Generating point cloud via ray casting...
 
-Generating point cloud...
-  Resolution: 71x71 (5041 rays)
-  Hits: 49
-  Points after deduplication: 49
+Generating point cloud (strategy: starburst)...
+  Target points: 5000
+  Hits: 5000
+  Points after deduplication: <number>
 
 [4/4] Preparing visualization...
-  Point cloud points: 49
-
-============================================================
-  VISUALIZATION
-============================================================
-  Two windows are open:
-    1. Camera View - what the raycasting camera sees
-    2. Main View - external view of the scene
-------------------------------------------------------------
-  Main View Controls:
-    [C] Toggle C visibility
-    [M] Toggle M visibility
-------------------------------------------------------------
-  Close either window to exit
-============================================================
+  Point cloud points: <number>
 ```
 
 ### Visual Output
 
-- **Main View:** External perspective showing:
-  - Cyan point cloud on teapot surface
-  - Orange teapot mesh (toggleable with M)
-  - Magenta camera frustum and marker (toggleable with C)
+- **Scene View:** External perspective showing:
+  - Point cloud on mesh surface
+  - Mesh (toggleable with M)
+  - Camera frustum and marker (toggleable with C)
 
-- **Camera View:** What the raycasting camera sees:
-  - Teapot and point cloud from camera's perspective
+- **Camera Preview View:** What the raycasting camera sees:
+  - Scene from camera's perspective
   - Scaled up from raycasting resolution for visibility
+
+- **Accumulated Snapshots View:** Displays captured point cloud snapshots with different colors
 
 ---
 
@@ -487,20 +481,24 @@ The application supports TEASER++ point cloud registration on accumulated snapsh
 
 1. **Capture snapshots**: Move the camera view and press `SPACE` to capture high-resolution point cloud snapshots from different viewpoints
 2. **Accumulate snapshots**: Each snapshot is added to the "Accumulated Snapshots" window with a unique color
-3. **Register**: Press `G` to perform TEASER++ registration, aligning all snapshots to the first one
+3. **Display modes**: Press `X` to cycle between full, downsampled, hybrid, and mesh display modes
+4. **Register**: Press `G` to perform TEASER++ registration, aligning all snapshots to the first one
 
 ### Registration Algorithm
 
-1. **FPFH Feature Extraction**: Fast Point Feature Histograms (FPFH) are computed for each point cloud after voxel downsampling
-2. **Correspondence Matching**: Mutual nearest neighbors in FPFH feature space establish putative correspondences
-3. **TEASER++ Solving**: The robust TEASER++ solver estimates the rigid transformation (rotation + translation) while rejecting outlier correspondences
-4. **Transformation**: Each subsequent cloud is transformed to align with the reference (first) cloud
+1. **Downsampling**: Point clouds are downsampled using voxel grid or random sampling
+2. **FPFH Feature Extraction**: Fast Point Feature Histograms (FPFH) are computed for each point cloud
+3. **Correspondence Matching**: Mutual nearest neighbors in FPFH feature space establish putative correspondences
+4. **TEASER++ Solving**: The robust TEASER++ solver estimates the rigid transformation (rotation + translation) while rejecting outlier correspondences
+5. **ICP Refinement**: Optional ICP refinement improves the alignment
+6. **Transformation**: Each subsequent cloud is transformed to align with the reference (first) cloud
 
 ### Parameters
 
 | Parameter | Value | Description |
 |-----------|-------|-------------|
 | Voxel size | 0.01 | Downsampling size for FPFH computation |
+| Downsample samples | 2000 | Number of samples for random downsampling |
 | Noise bound | voxel_size | Expected correspondence noise bound |
 | Scaling | Disabled | Only rigid transformation estimated |
 | Algorithm | GNC-TLS | Graduated Non-Convexity with Truncated Least Squares |
@@ -509,24 +507,6 @@ The application supports TEASER++ point cloud registration on accumulated snapsh
 
 ## Known Limitations
 
-1. **WSL/Wayland:** Dual window visualization may have issues
-2. **Single camera:** Current implementation uses one camera; limited surface coverage
-3. **Voxel downsampling:** Fixed 0.001 voxel size may need adjustment for different mesh scales
-4. **Registration minimum:** At least 2 snapshots required for TEASER++ registration
-
----
-
-## TEASER++ Integration
-
-This example now integrates with TEASER++ registration:
-
-1. ✅ Generate point clouds from different camera positions (use `SPACE` to capture)
-2. ✅ Point clouds are centered and aligned to camera direction for canonical patches
-3. ✅ Use TEASER++ to estimate transformation between clouds (press `R`)
-4. ✅ Visualize registration result in the Accumulated Snapshots window
-
-### Potential Enhancements
-
-- Add noise/outliers simulation for robustness testing
-- Display ground truth vs estimated transformation comparison
-- ICP refinement after TEASER++ coarse registration
+1. **WSL/Wayland:** Multi-window visualization may have issues
+2. **Single camera:** Current implementation uses one camera at a time; limited surface coverage
+3. **Registration minimum:** At least 2 snapshots required for TEASER++ registration
